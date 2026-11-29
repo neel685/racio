@@ -36,6 +36,16 @@ std::int64_t CeioController::upgrade_room(const Flow& f) const {
   return warm_variant() ? static_cast<std::int64_t>(nic_.queue(f.info.queue).posted()) : cm_.credits(f.info.id);
 }
 
+bool CeioController::can_upgrade(const Flow& f) const {
+  const auto backlog = static_cast<std::int64_t>(f.nic_mem.size());
+  if (!warm_variant()) return cm_.credits(f.info.id) >= backlog;  // CEIO: credits for all of it
+  // CEIO-W: the backlog must fit in the queue's ring target, not in the buffers posted
+  // right now. Requiring posted buffers for all of it traps any flow that arrives
+  // faster than its NIC core drains (the backlog then outgrows the ring); the NIC
+  // instead pushes the backlog as buffers are posted, keeping it ahead of newer packets.
+  return backlog <= std::max({upgrade_room(f), target(f.info.queue), cfg_.w_return_backlog});
+}
+
 std::int64_t CeioController::allowance(nic::QueueId q) const {
   auto it = qcred_.find(q);
   if (it == qcred_.end()) return 0;
@@ -82,8 +92,17 @@ void CeioController::w_recompute_targets() {
   }
   std::vector<double> demand;
   double total = 0;
-  for (QueueCredits* f : cpu) {
-    const double d = std::max(static_cast<double>(cfg_.w_min_target), cfg_.w_k * f->batch_ewma);
+  const double periods = static_cast<double>(cfg_.w_headroom) / static_cast<double>(cfg_.w_alloc_period);
+  std::map<nic::QueueId, std::size_t> held;  // held on-chip by a return in progress
+  for (const auto& [id, f] : flows_)
+    if (!f.info.rdma) held[f.info.queue] += f.held.size() + f.upgrading;
+  for (auto& [q, c] : qcred_) {
+    const QueueCredits* f = &c;
+    // The packets a return is about to release (its backlog and held packets) need
+    // buffers on top of the headroom for new arrivals, or the flow falls straight back.
+    const double d = std::max({static_cast<double>(cfg_.w_min_target), cfg_.w_k * f->batch_ewma,
+                               f->arrival_ewma * periods}) +
+                     static_cast<double>(held[q]);
     demand.push_back(d);
     total += d;
   }
@@ -93,6 +112,11 @@ void CeioController::w_recompute_targets() {
 }
 
 void CeioController::w_alloc_loop() {
+  for (auto& [q, c] : qcred_) {
+    const auto a = static_cast<double>(c.arrivals);
+    c.arrival_ewma = c.arrival_ewma == 0 ? a : 0.8 * c.arrival_ewma + 0.2 * a;  // the first period seeds it
+    c.arrivals = 0;
+  }
   w_recompute_targets();
   sim_.schedule_in(cfg_.w_alloc_period, [this] { w_alloc_loop(); });
 }
@@ -180,14 +204,22 @@ void CeioController::update_mode(Flow& f) {
       return;
     }
     // Descriptor flows go slow only when their ring runs dry (on_steer).
-    if (f.mode == Mode::kFast || f.draining > 0) return;
+    if (f.mode == Mode::kFast) return;
+    // Mark the flow once its backlog is small enough, and keep the mark while host
+    // fetches already in flight finish (the backlog grows meanwhile). Drop it only if
+    // the backlog runs far past the window, so the hold stays bounded.
+    const auto backlog = static_cast<std::int64_t>(f.nic_mem.size());
+    if (can_upgrade(f)) f.returning = true;
+    else if (backlog > 2 * std::max(cfg_.w_return_backlog, target(f.info.queue))) f.returning = false;
+    if (f.draining > 0) return;
     if (f.nic_mem.empty()) {
+      f.returning = false;
       set_mode(f, Mode::kFast);
       return;
     }
-    auto c = claimed_.find(f.info.queue);
-    const bool fetch_pending = c != claimed_.end() && c->second > 0;
-    if (!fetch_pending && upgrade_room(f) >= static_cast<std::int64_t>(f.nic_mem.size())) start_upgrade(f);
+    // Host fetches skip a marked flow (drain_descriptor), so once its own fetches have
+    // landed nothing older is left outside NIC memory, whatever the queue-mates do.
+    if (f.returning) start_upgrade(f);
     return;
   }
   const std::int64_t credits = cm_.credits(id);
@@ -209,6 +241,7 @@ void CeioController::update_mode(Flow& f) {
 
 void CeioController::start_upgrade(Flow& f) {
   f.paused = true;
+  f.returning = false;
   const net::FlowId id = f.info.id;
   while (!f.nic_mem.empty()) {
     net::Packet p = f.nic_mem.front();
@@ -231,6 +264,7 @@ void CeioController::finish_upgrade(Flow& f) {
   // as long as credits last. The rest goes to on-NIC memory and the flow stays slow.
   const net::FlowId id = f.info.id;
   f.paused = false;
+  stats_.max_held = std::max<std::uint64_t>(stats_.max_held, f.held.size());
   if (warm_variant()) {  // held packets take posted buffers, waiting in order if needed
     for (net::Packet& p : f.held) {
       ++stats_.fast_packets;
@@ -238,6 +272,7 @@ void CeioController::finish_upgrade(Flow& f) {
     }
     f.held.clear();
     set_mode(f, Mode::kFast);
+    w_recompute_targets();  // the released packets now wait for buffers: size the ring for them
     return;
   }
   while (!f.held.empty() && cm_.credits(id) > 0) {
@@ -287,6 +322,10 @@ void CeioController::on_steer(const net::Packet& p, nic::SteeringRule& rule) {
   if (it == flows_.end()) return;
   Flow& f = it->second;
   f.last_arrival = sim_.now();
+  if (warm_variant() && !f.info.rdma) {
+    auto qc = qcred_.find(f.info.queue);
+    if (qc != qcred_.end()) ++qc->second.arrivals;
+  }
   if (!active(p.flow)) {
     if (!warm_variant() && f.established && !f.waiting_reactivation) {
       f.waiting_reactivation = true;
@@ -305,18 +344,18 @@ void CeioController::on_steer(const net::Packet& p, nic::SteeringRule& rule) {
       if (f.in_use >= f.target) return set_mode(f, Mode::kSlow);
       ++f.in_use;
       note_footprint();
-    } else if (nic_.queue(f.info.queue).posted() == 0) {
-      // Ring-as-credit: an empty ring is the (exact) out-of-credits signal. Packets still
-      // waiting on-chip for a descriptor are older than this one: move them to
-      // their flows' on-NIC memory first (switching those flows to the slow path
-      // too) so every flow keeps arrival order.
+    } else if (nic_.out_of_descriptors(f.info.queue, p.bytes)) {
+      // Ring-as-credit: running out of posted buffers is the out-of-credits signal. The
+      // NIC's small on-chip queue absorbs short gaps between refills, so the flow is
+      // diverted only when the packet would otherwise be dropped. Only this flow moves:
+      // its packets still waiting on-chip are older than this one, so they go to its
+      // on-NIC memory first and the flow keeps arrival order. Queue-mates stay on the
+      // fast path; their waiting packets keep their place, and each of them moves only
+      // when one of its own packets would be dropped.
       set_mode(f, Mode::kSlow);
-      for (net::Packet& w : nic_.reclaim_waiting(f.info.queue)) {
-        auto owner = flows_.find(w.flow);
-        if (owner == flows_.end()) continue;
-        if (owner->second.mode == Mode::kFast && !owner->second.paused) set_mode(owner->second, Mode::kSlow);
-        divert_to_slow(owner->second, w);
-      }
+      const net::FlowId me = f.info.id;
+      for (net::Packet& w : nic_.reclaim_waiting(f.info.queue, [me](const net::Packet& x) { return x.flow == me; }))
+        divert_to_slow(f, w);
       return;
     }
     ++stats_.fast_packets;
@@ -464,7 +503,7 @@ std::uint32_t CeioController::pending_slow(nic::QueueId q) const {
     if (f.info.rdma || f.paused) continue;
     // Flows with room for their whole backlog are re-enabled by the NIC; the
     // host library only pulls data of flows that are out of credits.
-    if (active(id) && upgrade_room(f) >= static_cast<std::int64_t>(f.nic_mem.size())) continue;
+    if (active(id) && (f.returning || can_upgrade(f))) continue;
     n += f.nic_mem.size();
   }
   auto c = claimed_.find(q);
@@ -517,7 +556,7 @@ void CeioController::drain_descriptor(nic::QueueId q, std::vector<std::uint64_t>
     Flow* src = nullptr;
     for (net::FlowId id : ids) {
       Flow& f = flows_.at(id);
-      if (f.info.rdma || f.paused || f.nic_mem.empty()) continue;
+      if (f.info.rdma || f.paused || f.returning || f.nic_mem.empty()) continue;
       if (!src || f.nic_mem.front().nic_arrival < src->nic_mem.front().nic_arrival) src = &f;
     }
     if (!src) {  // nothing left (e.g. raced with a shrinking backlog)

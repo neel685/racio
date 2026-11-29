@@ -216,7 +216,7 @@ KV1 = ("--testbed=ceio", "--app=kv", "--pkt=512", "--pool=8192", "--ring=4096", 
 
 @experiment("footprint", "Cache footprint (one KV core, 4096 ring, no CC)")
 def _rq1():
-    schemes = ["baseline", "ceio", "ceio-w"]
+    schemes = ["baseline", "ceio", "toasty", "ceio-w"]
 
     def runs(quick):
         return [Run.of(*KV1, f"--rate={g}", f"--scheme={s}", gbps=g, scheme=s) for g in (15, 26) for s in schemes]

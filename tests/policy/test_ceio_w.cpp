@@ -33,6 +33,13 @@ Scenario kv(double gbps, Scheme scheme) {
   return s;
 }
 
+/// One echo core (fast per packet), 512 B packets, no congestion control.
+Scenario echo(double gbps, Scheme scheme) {
+  Scenario s = kv(gbps, scheme);
+  s.queues[0].app = host::AppProfile::echo();
+  return s;
+}
+
 /// Eight KV cores with DCTCP sharing the host with a 100 GB/s memory co-runner.
 Scenario pressured(Scheme scheme) {
   Scenario s = ceio_mixed_flows(scheme, 8);
@@ -134,6 +141,61 @@ TEST(CeioW, FlowsSharingAQueueShareItsCreditsAndStayInOrder) {
   EXPECT_EQ(r.reordered, 0u);
   EXPECT_EQ(r.drops_nic, 0u);
   for (const auto& f : r.flows) EXPECT_GT(f.goodput_gbps, 4.0) << "flow " << f.id;
+}
+
+TEST(CeioW, FlowFasterThanTheSlowPathStaysOnTheFastPath) {
+  // A flow faster than one NIC core can drain (150 ns/packet = 6.7 Mpps) must not be
+  // pushed to the slow path while its core keeps up: at 80 Gbps of 512 B echo traffic
+  // (19.5 Mpps) the baseline delivers everything, and so must CEIO-W.
+  const Results base = run(echo(80, Scheme::kBaseline)), w = run(echo(80, Scheme::kCeioW));
+  EXPECT_GT(base.goodput_gbps, 79.0);
+  EXPECT_GT(w.goodput_gbps, 0.98 * base.goodput_gbps);
+  EXPECT_LT(w.ceio.slow_packets, w.sent_packets / 100);
+  EXPECT_EQ(w.reordered + w.drops_nic, 0u);
+}
+
+/// One echo queue shared by a steady flow and a flow sending 4096-packet line-rate bursts.
+Scenario burst_on_shared_queue(double steady_gbps, bool dctcp) {
+  Scenario s = echo(steady_gbps, Scheme::kCeioW);
+  s.dctcp.enabled = dctcp;
+  s.measure = 4 * kMillisecond;
+  FlowSetup b = s.flows[0];
+  b.spec.id = 2;
+  b.spec.traffic.pattern = net::TrafficSpec::Pattern::kMicroburst;
+  b.spec.traffic.burst_packets = 4096;
+  b.spec.traffic.burst_period = kMillisecond;
+  s.flows.push_back(b);
+  return s;
+}
+
+TEST(CeioW, FastFlowReturnsToTheFastPathAfterBurstsOnItsQueue) {
+  // A burst on the shared ring pushes a 50 Gbps flow (12.2 Mpps, above the slow path's
+  // 6.7 Mpps) to the slow path. With congestion control its sender backs off until the
+  // backlog drains, and the flow returns, in order and without loss.
+  const Results r = run(burst_on_shared_queue(50, true));
+  EXPECT_GT(r.ceio.to_slow, 0u);
+  EXPECT_GT(r.ceio.to_fast, 1u);
+  double steady = 0;
+  for (const auto& f : r.flows)
+    if (f.id == 1) steady = f.goodput_gbps;
+  EXPECT_GT(steady, 25.0);  // trapped on the slow path it stays near 15
+  EXPECT_EQ(r.reordered + r.drops_nic, 0u);
+}
+
+TEST(CeioW, ABurstingFlowDoesNotPushItsQueueMatesToTheSlowPath) {
+  // Only the flow whose packet would be dropped moves to the slow path; light flows that
+  // share its queue keep their place and stay on the fast path.
+  Scenario s = burst_on_shared_queue(2, false);
+  for (net::FlowId id = 3; id <= 4; ++id) {
+    FlowSetup f = s.flows[0];
+    f.spec.id = id;
+    s.flows.push_back(f);
+  }
+  const Results r = run(s);
+  EXPECT_GT(r.ceio.slow_packets, 0u);  // the bursts do use the slow path
+  for (const auto& f : r.flows)
+    if (f.id != 2) EXPECT_EQ(f.slow_packets, 0u) << "flow " << f.id;
+  EXPECT_EQ(r.reordered + r.drops_nic, 0u);
 }
 
 TEST(CeioW, FlowChurnDoesNotPushFlowsToTheSlowPath) {

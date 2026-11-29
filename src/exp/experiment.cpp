@@ -413,6 +413,7 @@ std::string to_json(const Results& r) {
         .kv("w_budget_min", r.ceio.w_budget_min)
         .kv("w_budget_cuts", r.ceio.w_budget_cuts)
         .kv("w_max_in_use", r.ceio.w_max_in_use)
+        .kv("max_held", r.ceio.max_held)
         .kv("total_credits", r.ceio_total_credits)
         .kv("fast_packets", r.ceio.fast_packets)
         .kv("slow_packets", r.ceio.slow_packets)

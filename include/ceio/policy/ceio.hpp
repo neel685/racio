@@ -67,6 +67,9 @@ struct CeioConfig {
 
   // ---- CEIO-W (docs/ceio-w.md Sec. 4) ----
   double w_k = 10.0;                    ///< target = k x recent packets per driver batch
+  /// ...and at least this long of the queue's measured arrival rate, so a core that
+  /// handles one packet per loop still has headroom for a short stall.
+  Tick w_headroom = 5 * kMicrosecond;
   std::int64_t w_min_target = 16;       ///< buffers per flow, at least
   std::int64_t w_bulk_credits = 64;     ///< cap for RDMA (CPU-bypass) flows
   double w_budget_fraction = 0.5;       ///< initial budget as a fraction of Eq. (1)
@@ -75,6 +78,10 @@ struct CeioConfig {
   Tick w_alloc_period = 20 * kMicrosecond;
   Tick w_budget_period = 100 * kMicrosecond;
   double w_miss_target = 0.05;          ///< host LLC load miss rate that shrinks the budget
+  /// A slow flow tries to return once its backlog is at most this many packets, or fits
+  /// in its ring target if that is larger. The NIC holds new arrivals on-chip while it
+  /// pushes the backlog, so this also bounds the hold.
+  std::int64_t w_return_backlog = 128;
 };
 
 struct CeioFlowInfo {
@@ -104,6 +111,7 @@ struct CeioStats {
   std::int64_t w_budget_min = 0;        ///< smallest budget reached
   std::uint64_t w_budget_cuts = 0;
   std::int64_t w_max_in_use = 0;        ///< largest total footprint (posted + unprocessed)
+  std::uint64_t max_held = 0;           ///< most packets held on-chip by one fast-path return
 };
 
 /// CEIO ([CEIO] Sec. 3-Sec. 5): credit-based flow control at the NIC plus elastic
@@ -165,6 +173,7 @@ class CeioController final : public host::RxExtension {
     // Re-enabling the fast path ([CEIO] Sec. 4.1): pause it, let NIC cores push the
     // NIC-memory backlog to the fast ring, then release the packets held meanwhile.
     bool paused = false;
+    bool returning = false;            // CEIO-W: marked to return; host fetches for it stop
     std::uint32_t upgrading = 0;       // backlog packets not yet handed to the DMA engine
     std::deque<net::Packet> held;      // on-chip, arrived while paused
     Tick last_cnp = 0;
@@ -179,6 +188,8 @@ class CeioController final : public host::RxExtension {
     std::int64_t in_use = 0;       // posted + unprocessed buffers now
     double batch_ewma = 0;         // packets processed per driver batch
     std::int64_t batch_count = 0;
+    std::int64_t arrivals = 0;     // packets steered to the queue this allocation period
+    double arrival_ewma = 0;       // packets per allocation period
   };
 
   void on_steer(const net::Packet& p, nic::SteeringRule& rule);
@@ -199,6 +210,7 @@ class CeioController final : public host::RxExtension {
   void release_nic_mem(Flow& f, const net::Packet& p);
   bool active(net::FlowId id) const;
   std::int64_t upgrade_room(const Flow& f) const;
+  bool can_upgrade(const Flow& f) const;
   void w_recompute_targets();
   void w_alloc_loop();
   void w_budget_loop();

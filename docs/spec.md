@@ -204,9 +204,11 @@ pool.
   in order.
 - If the slow path fills faster than it drains, the sender is told to slow
   down.
-- A flow counts as idle after 1 s without packets, or when its fast-path
-  packets are still unprocessed when a slow-path drain starts. Idle flows'
-  credits are handed out again, and idle flows are reactivated round-robin.
+- A flow counts as idle after 1 s without packets (the idle timer). CEIO
+  also treats a flow as idle when its fast-path packets are still unprocessed
+  as a slow-path drain starts; the model does not implement that second test.
+  Idle flows' credits are handed out again, and idle flows are reactivated
+  round-robin.
 - The application reads through one ring that merges the fast and slow
   paths. `recv()` waits for slow-path data; `async_recv()` returns fast-path
   packets right away and fetches slow-path ones in the background.

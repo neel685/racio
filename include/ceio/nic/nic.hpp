@@ -171,9 +171,14 @@ class Nic {
   /// Slow-path drain into a driver-supplied buffer of a descriptor queue; the
   /// completion is flagged slow. `on_complete` runs when its CQE is visible.
   void deliver_to_buffer(net::Packet p, QueueId q, std::uint64_t buf, Callback on_complete = {});
+  /// Whether a packet of `bytes` for queue `q` would be dropped for lack of a descriptor:
+  /// the ring is empty and the on-chip space for packets waiting on one is full.
+  bool out_of_descriptors(QueueId q, std::uint32_t bytes) const;
   /// Removes and returns, in order, the packets of queue `q` still waiting on-chip
   /// for a descriptor (e.g. to move them to on-NIC memory ahead of newer packets).
-  std::vector<net::Packet> reclaim_waiting(QueueId q);
+  /// With `take`, only packets it accepts are removed; the others keep their place.
+  std::vector<net::Packet> reclaim_waiting(QueueId q,
+                                           const std::function<bool(const net::Packet&)>& take = {});
 
   void set_drop_hook(DropHook h) { on_drop_ = std::move(h); }
   void set_slow_path(SlowPathHook h) { slow_path_ = std::move(h); }

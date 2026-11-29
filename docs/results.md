@@ -198,46 +198,55 @@ control.
 | Load | Scheme | Goodput | KV hit rate | PCIe write hits | Dead writebacks | DRAM writes | Buffers used |
 |---|---|---|---|---|---|---|---|
 | 15 Gbps (below capacity) | CEIO | 15.0 Gbps | 0.995 | 0.10 | 56,456 | 1.85 GB/s | 8,192 |
-| 15 Gbps | CEIO-W | 15.0 | 0.996 | 0.99 | 0 | 0.00 | 20 |
+| 15 Gbps | Toasty | 15.0 | 0.996 | 0.99 | 0 | 0.00 | 71 |
+| 15 Gbps | CEIO-W | 15.0 | 0.996 | 0.99 | 0 | 0.00 | 22 |
 | 26 Gbps (overloaded) | CEIO | 16.2 | 0.46 | 0.52 | 14,230 | 1.82 | 8,192 |
-| 26 Gbps | CEIO-W | 23.9 | 1.00 | 1.00 | 1 | 0.00 | 907 |
+| 26 Gbps | Toasty | 17.8 | 0.75 | 0.72 | 4 | 0.94 | 6,046 |
+| 26 Gbps | CEIO-W | 23.9 | 1.00 | 1.00 | 0 | 0.00 | 848 |
 
 CEIO limits how many packets sit in the cache, but not which buffers they
-land in, so it touches all 8,192 of them. With CEIO-W the buffers in use
-stay within the credit limit, and the total (posted plus unprocessed) never
-went above CEIO's credit total.
+land in, so it touches all 8,192 of them. Below capacity, Toasty's LIFO pool
+does as well as CEIO-W: 71 buffers, the same hit rate and no dead
+writebacks. Once the core is overloaded, Toasty's ring fills with unread
+packets and nothing stops it from growing, so it touches 6,046 buffers, its PCIe
+write hit rate falls to 0.72 and it delivers 17.8 Gbps. CEIO-W stops posting at
+its target and sends the excess to on-NIC memory, so it touches 848 buffers and
+delivers 23.9 Gbps (34% more than Toasty, 47% more than CEIO). All of its
+packets take the slow path in this run.
 
 ### Throughput in the paper's scenarios
 
-KV Mpps, with P99.9 latency in µs in brackets where it's useful. Neither CEIO
-nor CEIO-W dropped a packet in any of these runs.
+KV Mpps, with P99.9 latency in µs in brackets where it's useful. CEIO-W
+dropped no packet in any of these runs; the CEIO model dropped 1,052 and 369
+packets at the NIC in the mixed 6:2 and 4:4 runs.
 
 | Scenario | Baseline | HostCC | ShRing | Toasty | CEIO | CEIO-W |
 |---|---|---|---|---|---|---|
-| Dynamic flows, by phase | 30.6 / 22.1 / 12.7 | 23.4 / 15.2 / 10.3 | 35.0 / 41.0 / 28.2 | 30.7 / 31.1 / 23.1 | 16.4 / 21.6 / 12.4 (1132) | 29.3 / 19.4 / 17.5 (283) |
-| Bursts, by phase | 32.0 / 35.1 / 34.6 / 35.3 | 23.2 / 21.7 / 35.4 / 22.7 | 35.4 / 34.6 / 38.6 / 34.4 | 30.7 / 38.5 / 37.9 / 38.5 | 16.5 / 25.0 / 29.2 / 20.6 (1166) | 29.3 / 26.1 / 37.9 / 22.7 (438) |
-| Mixed 6:2 | 25.3 | 13.3 | 26.9 | 23.7 | 21.4 | 22.3 |
-| Mixed 4:4 | 16.5 | 10.1 | 16.5 | 16.9 | 14.6 | 14.3 |
-| Mixed 2:6 | 7.1 | 8.4 | 8.0 | 8.2 | 8.1 | 10.5 |
-| 8 KV flows | 35.9 | 34.7 | 36.5 | 31.5 | 25.5 | 30.3 |
-| 8 KV flows next to a 100 GB/s memory-heavy program | 2.8 (3255) | 5.4 (10) | 12.0 (696) | 18.1 (1124) | 2.8 (11226) | 25.3 (94) |
+| Dynamic flows, by phase | 30.6 / 22.1 / 12.7 | 23.4 / 15.2 / 10.3 | 35.0 / 41.0 / 28.2 | 30.7 / 31.1 / 23.1 | 16.4 / 21.6 / 12.4 (1132) | 30.1 / 21.9 / 16.9 (302) |
+| Bursts, by phase | 32.0 / 35.1 / 34.6 / 35.3 | 23.2 / 21.7 / 35.4 / 22.7 | 35.4 / 34.6 / 38.6 / 34.4 | 30.7 / 38.5 / 37.9 / 38.5 | 16.5 / 25.0 / 29.2 / 20.6 (1166) | 29.8 / 28.4 / 36.2 / 26.2 (659) |
+| Mixed 6:2 | 25.3 | 13.3 | 26.9 | 23.7 | 21.4 | 23.7 |
+| Mixed 4:4 | 16.5 | 10.1 | 16.5 | 16.9 | 14.6 | 16.2 |
+| Mixed 2:6 | 7.1 | 8.4 | 8.0 | 8.2 | 8.1 | 7.7 |
+| 8 KV flows | 35.9 | 34.7 | 36.5 | 31.5 | 25.5 | 32.0 |
+| 8 KV flows next to a 100 GB/s memory-heavy program | 2.8 (3255) | 5.4 (10) | 12.0 (696) | 18.1 (1124) | 2.8 (11226) | 24.0 (127) |
 
-CEIO-W does better than CEIO in almost every row. In the dynamic-flow
-scenario it averages 1.33 times CEIO's throughput with a quarter of its tail
-latency, and in the 2:6 mixed case it gets 1.3 times as much.
+CEIO-W does better than CEIO in every row but the 2:6 mix. In the dynamic-flow
+scenario it averages 1.38 times CEIO's throughput with about a quarter of its
+tail latency.
 
 The clearest result is the run next to a memory-heavy program. With DRAM
 close to saturated, every DMA write into a cold buffer has to evict a dirty
 line first, and the writeback stalls the PCIe write path. The baseline and
 CEIO both fall from about 36 Mpps to 2.8. CEIO-W keeps reusing a small set of
 buffers that are already in the cache, so it avoids most of those
-writebacks, and it gets 25.3 Mpps. That's 1.4 times Toasty and 2.1 times
+writebacks, and it gets 24.0 Mpps. That's 1.3 times Toasty and 2.0 times
 ShRing. Only HostCC has a lower tail latency, and it gets there by slowing
-the senders down to 5.4 Mpps. During this run CEIO-W's budget shrank from
-1536 buffers to 128.
+the senders down to 5.4 Mpps. During this run CEIO-W's budget fell to its
+floor of 128 buffers (16 per queue) and stayed there.
 
-Without memory pressure CEIO-W isn't the best scheme. ShRing and Toasty match
-or beat it in several phases, and the baseline wins the plain 8-flow run.
+Without memory pressure CEIO-W isn't the best scheme. ShRing and Toasty beat
+it in every dynamic and burst phase, and the baseline and ShRing beat it by
+12 to 14 % in the plain 8-flow run.
 CEIO-W uses CEIO's congestion trigger, which slows senders down more than
 necessary, and section 3 showed that changing the threshold moves throughput
 around in ways that are hard to predict.
@@ -251,19 +260,21 @@ marked otherwise.
 |---|---|---|---|
 | CEIO | 16.2 Gbps | 16.6, 455 K dead writebacks | 2.8 |
 | CEIO with warm buffers only | 16.5 | 21.6, 321 K | 13.1 |
-| CEIO-W | 23.9 | 22.1, 25 K | 25.3 (P99.9 94 µs) |
-| CEIO-W with credits split evenly | 21.1 | 22.9, 52 K | 24.6 |
-| CEIO-W with a fixed budget | 23.9 | 21.5, 22 K | 22.1 (P99.9 392 µs) |
-| CEIO-W with a fixed budget equal to CEIO's total | 23.9 | 21.1, 29 K | not run |
+| CEIO-W | 23.9 | 22.9, 22 K | 24.0 (P99.9 127 µs) |
+| CEIO-W with credits split evenly | 22.4 | 23.2, 66 K | 24.2 (P99.9 115 µs) |
+| CEIO-W with a fixed budget of 1536 | 23.9 | 22.8, 17 K | 23.1 (P99.9 236 µs) |
+| CEIO-W with a fixed budget equal to CEIO's total | 23.9 | 22.1, 31 K | 20.6 (P99.9 1367 µs) |
 
-Most of the gain comes from using the ring as the credit pool together with
-warm buffers. Warm buffers alone help CEIO a little, but its credits still
-let the set of buffers grow. Following demand matters when one queue could
-otherwise take the whole budget: it's worth 13 % on the overloaded core. The
-self-adjusting budget only matters when the usable cache really shrinks, as
-it does under memory pressure, where it adds 14 % throughput and cuts the
-tail latency by 4 times. In the other runs the targets never reach the
-budget, so it doesn't do anything.
+Warm buffers alone help CEIO only a little with CEIO's credit total, because
+its credits still let the set of buffers grow. The credit count matters as much
+as the pool order, though: CEIO with 128 credits matches CEIO-W on the
+overloaded core (23.9 Gbps), and with a LIFO pool it gets 24.4 Mpps under
+memory pressure, slightly more than CEIO-W. Following demand is worth 7 % on
+the overloaded core, where an even split gives one queue the whole budget. The
+self-adjusting budget beats a fixed budget of 1536 under memory pressure by
+4 % and halves the tail latency, but only because it falls to its floor; a
+fixed budget of 128 does as well (24.2 Mpps, P99.9 116 µs), and without
+pressure it does better (32.7 Mpps against 32.0, P99.9 106 µs against 390).
 
 ### Flow churn (CEIO Fig. 12)
 
@@ -299,8 +310,8 @@ Five seeds, KV Mpps as the mean with the lowest and highest in brackets:
 
 | Run | Toasty | CEIO | CEIO-W |
 |---|---|---|---|
-| Next to a 100 GB/s memory-heavy program | 18.6 (17.8 to 19.4) | 2.8 (2.8 to 2.8) | 25.2 (25.1 to 25.3) |
-| Dynamic flows, whole run | 28.2 (28.1 to 28.2) | 17.1 (16.6 to 17.6) | 22.2 (22.0 to 22.6) |
+| Next to a 100 GB/s memory-heavy program | 18.6 (17.8 to 19.4) | 2.8 (2.8 to 2.8) | 24.0 (24.0 to 24.1) |
+| Dynamic flows, whole run | 28.2 (28.1 to 28.2) | 17.1 (16.6 to 17.6) | 23.0 (22.7 to 23.6) |
 
 ### Caveats
 
@@ -308,8 +319,16 @@ Five seeds, KV Mpps as the mean with the lowest and highest in brackets:
   spec.md. CEIO-W's gains come mostly from cache and DRAM behaviour that the
   model represents directly, but it has no private L2 or prefetcher, so its
   throughput numbers should be read with care (spec.md, Sec. 3.5).
-- Flows that share a receive queue share its credits. How fairly they share
-  them is up to the application, as with any shared ring.
+- Flows that share a receive queue share its credits. A burst on one flow can
+  use up the queue's ring and push a fast queue-mate to the slow path; light
+  queue-mates stay on the fast path.
+- A lossless design cannot keep up with a flow faster than its slow path
+  (6.7 Mpps per NIC core here) unless congestion control slows the sender. On
+  an overloaded NAT core without congestion control, CEIO and CEIO-W both
+  deliver 27.3 Gbps, while Toasty delivers 48.9 Gbps and drops 47 % of the
+  packets.
+- While a flow returns to the fast path, the NIC holds its new packets
+  on-chip. The largest hold in these runs was 641 packets (about 92 KB).
 - CEIO-W needs a NIC that can send a packet to its own memory when a receive
   ring is empty, instead of dropping it. That hasn't been tested on real
   hardware.

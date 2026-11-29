@@ -39,12 +39,22 @@ target. A credit is a buffer that is either posted or holding a packet the
 application hasn't finished yet, so the limit covers every buffer the queue
 can touch, empty ones included.
 
-When the ring is empty, the NIC sends the packet to its own memory instead,
-just like CEIO's slow path, and the rest of that flow's packets follow until
-the backlog is cleared. There is no counter to poll: an empty ring is the
-signal. Switching back to the fast path works the same way as in CEIO. The
-NIC holds new arrivals for a moment, pushes the backlog into the ring, and
-then lets the held packets through, so nothing is reordered.
+When the ring is empty and the NIC's small on-chip queue for packets waiting
+on a descriptor is full, so that the packet would otherwise be dropped, the NIC
+sends it to its own memory instead, just like CEIO's slow path. Only that flow
+moves, together with its own packets still waiting on-chip, which are older;
+other flows on the same queue keep their place. The rest of that flow's
+packets follow until the backlog is cleared. There is no counter to poll.
+
+Switching back works as in CEIO: the NIC holds new arrivals for a moment,
+pushes the backlog into the ring, and then lets the held packets through, so
+nothing is reordered. A flow is marked to return once its backlog is at most
+its queue's target or 128 packets, whichever is larger. The host then stops
+fetching it, and once its own fetches have landed the NIC starts the return.
+The backlog does not have to fit in the buffers posted at that moment: it
+waits in NIC memory until buffers are posted. Requiring that (as CEIO does
+with credits) trapped flows faster than one NIC core on the slow path for
+good, because their backlog outgrows the ring.
 
 This needs one thing from the hardware: when a receive queue has no posted
 buffer, the NIC must be able to redirect the packet rather than drop it. On
@@ -64,8 +74,12 @@ As a result the set of buffers in use stays close to the credit limit.
 
 Each queue keeps a running average of how many packets it handles per driver
 batch, and its target is ten times that (`k = 10`). This is the same estimate
-Toasty uses to decide how many buffers to post. If the targets add up to more
-than the budget, they are all scaled down, but no queue goes below 16
+Toasty uses to decide how many buffers to post. A core that handles one packet
+per loop would then get almost no headroom, so the target is also at least
+5 µs of the queue's measured arrival rate. While a flow on the queue is
+returning from the slow path, its backlog and held packets are added on top,
+so the ring has room for them when they are released. If the targets add up
+to more than the budget, they are all scaled down, but no queue goes below 16
 buffers.
 
 RDMA flows get a fixed cap of 64 credits. The CPU never reads their data, so
@@ -113,6 +127,8 @@ These live in `policy::CeioConfig`, with `variant = kCeioW`:
 | Field | Default | Meaning |
 |---|---|---|
 | `w_k` | 10 | target = this many times the recent packets per batch |
+| `w_headroom` | 5 µs | target is also at least this long of the arrival rate |
+| `w_return_backlog` | 128 | a slow flow returns once its backlog is at most this (or its target) |
 | `w_min_target` | 16 | smallest target a queue can get |
 | `w_bulk_credits` | 64 | cap for RDMA flows |
 | `w_budget_fraction` | 0.5 | starting budget, as a fraction of CEIO's total |

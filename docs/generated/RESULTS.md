@@ -45,7 +45,7 @@ Made by `python -m ceiosim`, so please don't edit it by hand. The discussion of 
 | ShRing | 35.0 | 41.0 | 28.2 | 265.3 | 771 | 153559 |
 | Toasty | 30.7 | 31.1 | 23.1 | 2147.5 | 1062 | 0 |
 | CEIO | 16.4 | 21.6 | 12.4 | 1132.5 | 0 | 0 |
-| CEIO-W | 29.3 | 19.4 | 17.5 | 283.1 | 0 | 0 |
+| CEIO-W | 30.1 | 21.9 | 16.9 | 302.0 | 0 | 0 |
 
 ![CEIO Fig. 4a and 10a: dynamic flows](../figures/ceio_dynamic.png)
 
@@ -60,7 +60,7 @@ Made by `python -m ceiosim`, so please don't edit it by hand. The discussion of 
 | ShRing | 35.4 | 34.6 | 38.6 | 34.4 | 2298.5 | 2393 | 153009 |
 | Toasty | 30.7 | 38.5 | 37.9 | 38.5 | 2160.7 | 1217 | 0 |
 | CEIO | 16.5 | 25.0 | 29.2 | 20.6 | 1166.0 | 0 | 0 |
-| CEIO-W | 29.3 | 26.1 | 37.9 | 22.7 | 438.3 | 0 | 0 |
+| CEIO-W | 29.8 | 28.4 | 36.2 | 26.2 | 658.5 | 0 | 0 |
 
 ![CEIO Fig. 4b and 10b: bursts](../figures/ceio_burst.png)
 
@@ -70,9 +70,9 @@ Made by `python -m ceiosim`, so please don't edit it by hand. The discussion of 
 
 | CPU : bypass | Baseline | HostCC | ShRing | Toasty | CEIO | CEIO-W |
 |---|---|---|---|---|---|---|
-| 6 : 2 | 25.3 / 46 / 80 | 13.3 / 49 / 44 | 26.9 / 49 / 359 | 23.7 / 49 / 2147 | 21.4 / 49 / 192 | 22.3 / 50 / 275 |
-| 4 : 4 | 16.5 / 96 / 126 | 10.1 / 100 / 44 | 16.5 / 100 / 533 | 16.9 / 100 / 2122 | 14.6 / 100 / 298 | 14.3 / 100 / 298 |
-| 2 : 6 | 7.1 / 141 / 466 | 8.4 / 150 / 69 | 8.0 / 149 / 1107 | 8.2 / 150 / 85 | 8.1 / 149 / 280 | 10.5 / 149 / 136 |
+| 6 : 2 | 25.3 / 46 / 80 | 13.3 / 49 / 44 | 26.9 / 49 / 359 | 23.7 / 49 / 2147 | 21.4 / 49 / 192 | 23.7 / 50 / 468 |
+| 4 : 4 | 16.5 / 96 / 126 | 10.1 / 100 / 44 | 16.5 / 100 / 533 | 16.9 / 100 / 2122 | 14.6 / 100 / 298 | 16.2 / 100 / 432 |
+| 2 : 6 | 7.1 / 141 / 466 | 8.4 / 150 / 69 | 8.0 / 149 / 1107 | 8.2 / 150 / 85 | 8.1 / 149 / 280 | 7.7 / 149 / 401 |
 
 ![CEIO Table 4: mixed flows](../figures/ceio_mixed.png)
 
@@ -82,8 +82,8 @@ Made by `python -m ceiosim`, so please don't edit it by hand. The discussion of 
 
 | Co-runner | Baseline | HostCC | ShRing | Toasty | CEIO | CEIO-W |
 |---|---|---|---|---|---|---|
-| none | 35.9 (189) | 34.7 (6) | 36.5 (256) | 31.5 (2137) | 25.5 (306) | 30.3 (315) |
-| 100 GB/s | 2.8 (3255) | 5.4 (10) | 12.0 (696) | 18.1 (1124) | 2.8 (11226) | 25.3 (94) |
+| none | 35.9 (189) | 34.7 (6) | 36.5 (256) | 31.5 (2137) | 25.5 (306) | 32.0 (390) |
+| 100 GB/s | 2.8 (3255) | 5.4 (10) | 12.0 (696) | 18.1 (1124) | 2.8 (11226) | 24.0 (127) |
 
 ![8 KV flows with and without a 100 GB/s memory co-runner](../figures/memory_pressure.png)
 
@@ -95,10 +95,12 @@ Made by `python -m ceiosim`, so please don't edit it by hand. The discussion of 
 |---|---|---|---|---|---|---|---|---|
 | 15 Gbps | Baseline | 15.0 | 1.00 | 0.10 | 56456 | 1.85 | 8192 | 1.26 |
 | 15 Gbps | CEIO | 15.0 | 1.00 | 0.10 | 56456 | 1.85 | 8192 | 1.26 |
-| 15 Gbps | CEIO-W | 15.0 | 1.00 | 0.99 | 0 | 0 | 20 | 1.25 |
+| 15 Gbps | Toasty | 15.0 | 1.00 | 0.99 | 0 | 0 | 71 | 1.26 |
+| 15 Gbps | CEIO-W | 15.0 | 1.00 | 0.99 | 0 | 0 | 22 | 1.25 |
 | 26 Gbps | Baseline | 15.9 | 0.29 | 0.39 | 15631 | 2.82 | 8192 | 1110.2 |
 | 26 Gbps | CEIO | 16.2 | 0.46 | 0.52 | 14230 | 1.82 | 8192 | 1088.6 |
-| 26 Gbps | CEIO-W | 23.9 | 1.00 | 1.00 | 1 | 0.00 | 907 | 368.3 |
+| 26 Gbps | Toasty | 17.8 | 0.75 | 0.72 | 4 | 0.94 | 6046 | 868.2 |
+| 26 Gbps | CEIO-W | 23.9 | 1.00 | 1.00 | 0 | 0.00 | 848 | 370.2 |
 
 ![Cache footprint (one KV core, 4096 ring, no CC)](../figures/footprint.png)
 
@@ -110,10 +112,10 @@ Made by `python -m ceiosim`, so please don't edit it by hand. The discussion of 
 |---|---|---|---|---|---|
 | CEIO | 16.2 | 16.6 | 454901 | 2.81 | 11225.5 |
 | CEIO + warm buffers only | 16.5 | 21.6 | 321211 | 13.1 | 931.1 |
-| CEIO-W (all mechanisms) | 23.9 | 22.1 | 24981 | 25.3 | 93.8 |
-| CEIO-W, equal split instead of adaptive allocation | 21.1 | 22.9 | 51989 | 24.6 | 91.8 |
-| CEIO-W, fixed budget | 23.9 | 21.5 | 21620 | 22.1 | 392.2 |
-| CEIO-W, static Eq. (1) budget | 23.9 | 21.1 | 28735 | 21.6 | 392.2 |
+| CEIO-W (all mechanisms) | 23.9 | 22.9 | 21948 | 24.0 | 127.4 |
+| CEIO-W, equal split instead of adaptive allocation | 22.4 | 23.2 | 66234 | 24.2 | 114.8 |
+| CEIO-W, fixed budget | 23.9 | 22.8 | 17378 | 23.1 | 235.9 |
+| CEIO-W, static Eq. (1) budget | 23.9 | 22.1 | 31127 | 20.6 | 1367.0 |
 
 ## Flow churn ([CEIO] Fig. 12)
 
@@ -142,5 +144,5 @@ Seeds: 1, 2, 3, 4, 5.
 
 | Case | Toasty | CEIO | CEIO-W |
 |---|---|---|---|
-| pressure | 18.6 (17.8 to 19.4) | 2.8 (2.8 to 2.8) | 25.2 (25.1 to 25.3) |
-| dynamic | 28.2 (28.1 to 28.2) | 17.1 (16.6 to 17.6) | 22.2 (22.0 to 22.6) |
+| pressure | 18.6 (17.8 to 19.4) | 2.8 (2.8 to 2.8) | 24.0 (24.0 to 24.1) |
+| dynamic | 28.2 (28.1 to 28.2) | 17.1 (16.6 to 17.6) | 23.0 (22.7 to 23.6) |

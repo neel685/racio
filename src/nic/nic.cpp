@@ -111,17 +111,28 @@ void Nic::deliver_to_buffer(net::Packet p, QueueId qid, std::uint64_t buf, Callb
   dma_descriptor(q, p, buf, false, std::move(on_complete));
 }
 
-std::vector<net::Packet> Nic::reclaim_waiting(QueueId qid) {
+bool Nic::out_of_descriptors(QueueId qid, std::uint32_t bytes) const {
+  const RxQueue& q = queues_.at(qid);
+  return q.cfg_.kind == QueueKind::kDescriptor && q.ring_.empty() &&
+         q.waiting_bytes_ + bytes > cfg_.queue_wait_bytes;
+}
+
+std::vector<net::Packet> Nic::reclaim_waiting(QueueId qid, const std::function<bool(const net::Packet&)>& take) {
   RxQueue& q = queues_.at(qid);
   std::vector<net::Packet> out;
+  std::deque<RxQueue::Waiting> kept;
   for (auto& w : q.waiting_) {
+    if (take && !take(w.p)) {
+      kept.push_back(std::move(w));
+      continue;
+    }
     if (w.on_chip) {
       q.waiting_bytes_ -= w.p.bytes;
       release_on_chip(w.p.bytes);
     }
     out.push_back(w.p);
   }
-  q.waiting_.clear();
+  q.waiting_ = std::move(kept);
   return out;
 }
 
