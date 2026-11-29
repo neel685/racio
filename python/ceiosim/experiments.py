@@ -207,6 +207,41 @@ def _pressure():
     return runs, build
 
 
+SHRING_RINGS = [256, 512, 1024, 2048, 4096]
+SIZING_CASES = {"dynamic": ("--preset=dynamic", "--phase-ms=2"),
+                "burst": ("--preset=burst", "--phase-ms=2"),
+                "mixed 6:2": ("--preset=mixed", "--cpu-flows=6"),
+                "mixed 4:4": ("--preset=mixed", "--cpu-flows=4"),
+                "mixed 2:6": ("--preset=mixed", "--cpu-flows=2"),
+                "8 KV": ("--preset=mixed", "--cpu-flows=8"),
+                "8 KV + 100 GB/s": ("--preset=mixed", "--cpu-flows=8", "--pressure=100")}
+
+
+@experiment("shring_sizing", "ShRing shared-ring size against CEIO-W (whole-run KV Mpps)")
+def _shring_sizing():
+    def runs(quick):
+        out = []
+        for case, a in SIZING_CASES.items():
+            for ring in SHRING_RINGS:
+                out.append(Run.of(*a, "--scheme=shring", f"--shring-ring={ring}", case=case, variant=f"shring-{ring}"))
+            out.append(Run.of(*a, "--scheme=ceio-w", case=case, variant="ceio-w"))
+        return out
+
+    def build(res, quick, figdir):
+        names = [f"shring-{r}" for r in SHRING_RINGS] + ["ceio-w"]
+        t = report.Table("shring_sizing", "ShRing ring size vs CEIO-W: KV Mpps (P99.9 µs) [drops / reordered]",
+                         ["Scenario", *[f"ShRing {r}" for r in SHRING_RINGS], "CEIO-W"])
+        for case in SIZING_CASES:
+            cells = []
+            for v in names:
+                r = pick(res, case=case, variant=v)
+                cells.append(f"{kv_mpps(r):.1f} ({r['latency']['p999_us']:.0f}) [{r['drops_nic']} / {r['reordered']}]")
+            t.add(case, *cells)
+        return [t]
+
+    return runs, build
+
+
 # ---------------------------------------------------------------------------
 # CEIO-W research questions
 # ---------------------------------------------------------------------------
@@ -250,7 +285,9 @@ def _rq1():
 ABLATION = [("CEIO", ("--scheme=ceio",)), ("CEIO + warm buffers only", ("--scheme=ceio", "--warm=1")),
             ("CEIO-W (all mechanisms)", ("--scheme=ceio-w",)), ("CEIO-W, equal split instead of adaptive allocation", ("--scheme=ceio-w", "--w-equal=1")),
             ("CEIO-W, fixed budget", ("--scheme=ceio-w", "--w-static=1")),
-            ("CEIO-W, static Eq. (1) budget", ("--scheme=ceio-w", "--w-static=1", "--w-budget=1"))]
+            ("CEIO-W, static Eq. (1) budget", ("--scheme=ceio-w", "--w-static=1", "--w-budget=1")),
+            ("CEIO + warm buffers, 128 credits", ("--scheme=ceio", "--warm=1", "--ceio-credits=128")),
+            ("CEIO-W, fixed budget of 128", ("--scheme=ceio-w", "--w-static=1", "--w-budget=0.0416667"))]
 
 
 @experiment("ceio_w_ablation", "CEIO-W ablation")
@@ -279,8 +316,12 @@ def _ablation():
 @experiment("flow_churn", "Flow churn ([CEIO] Fig. 12)")
 def _rq3():
     variants = [("baseline", ("--scheme=baseline",)), ("ceio", ("--scheme=ceio",)),
-                ("ceio-timer", ("--scheme=ceio",)), ("ceio-w", ("--scheme=ceio-w",))]
+                ("ceio-timer", ("--scheme=ceio",)), ("ceio-128", ("--scheme=ceio", "--warm=1", "--ceio-credits=128")),
+                ("ceio-w", ("--scheme=ceio-w",))]
     report.SCHEME_LABELS["ceio-timer"] = "CEIO (idle timer = slot)"
+    report.SCHEME_LABELS["ceio-128"] = "CEIO + warm buffers, 128 credits"
+    report.SCHEME_COLORS["ceio-128"] = "#b07cc6"
+    report.SCHEME_MARKERS["ceio-128"] = "d"
     report.SCHEME_COLORS["ceio-timer"] = "#6250d6"
     report.SCHEME_MARKERS["ceio-timer"] = "X"
 

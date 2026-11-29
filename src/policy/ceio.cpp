@@ -272,7 +272,9 @@ void CeioController::finish_upgrade(Flow& f) {
     }
     f.held.clear();
     set_mode(f, Mode::kFast);
-    w_recompute_targets();  // the released packets now wait for buffers: size the ring for them
+    // Held packets count toward the target only while the return is in progress (the
+    // periodic recompute sees them); recomputing here, after the release, drops them.
+    w_recompute_targets();
     return;
   }
   while (!f.held.empty() && cm_.credits(id) > 0) {

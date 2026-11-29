@@ -251,6 +251,30 @@ CEIO-W uses CEIO's congestion trigger, which slows senders down more than
 necessary, and section 3 showed that changing the threshold moves throughput
 around in ways that are hard to predict.
 
+### ShRing's ring size
+
+ShRing's benefit depends on keeping its shared ring small enough to stay in
+the cache, so we swept its size. KV Mpps over the whole run, P99.9 in µs,
+then NIC drops / reordered packets:
+
+| Scenario | ShRing 256 | ShRing 512 | ShRing 1024 | ShRing 2048 | ShRing 4096 | CEIO-W |
+|---|---|---|---|---|---|---|
+| Dynamic flows | 22.4 (57) [2475 / 43238] | 26.0 (58) [1332 / 59486] | 31.3 (61) [453 / 112778] | 34.5 (94) [294 / 135968] | 33.9 (265) [771 / 153559] | 22.9 (302) [0 / 0] |
+| Bursts | 36.5 (1619) [1455 / 78839] | 36.7 (1661) [1348 / 87085] | 37.8 (1720) [1733 / 106608] | 40.1 (1854) [896 / 133616] | 34.7 (2298) [2393 / 153009] | 29.3 (659) [0 / 0] |
+| Mixed 6:2 | 11.2 (45) | 18.2 (46) | 24.5 (61) | 26.5 (136) | 26.9 (359) [2335 / 200924] | 23.7 (468) |
+| Mixed 4:4 | 10.8 (46) | 14.8 (47) | 18.2 (98) | 18.9 (216) | 16.5 (533) | 16.2 (432) |
+| Mixed 2:6 | 7.4 (85) | 8.3 (88) | 9.5 (231) | 10.1 (493) | 8.0 (1107) | 7.7 (401) |
+| 8 KV flows | 31.5 (13) | 32.8 (22) | 33.8 (45) | 35.8 (95) | 36.5 (256) | 32.0 (390) |
+| 8 KV flows + 100 GB/s | 24.7 (18) [587 / 64174] | 25.9 (32) [519 / 83853] | 20.0 (363) | 14.3 (440) | 12.0 (696) | 24.0 (127) [0 / 0] |
+
+A ring small enough to stay in the cache (512) beats CEIO-W next to the
+memory-heavy program, with a much lower tail, but the same size is far
+behind in the mixed runs, and large rings win without pressure but collapse
+with it. No size is best everywhere, and every size drops and reorders
+packets. CEIO-W needs no sizing, stays within 8 % of the best ShRing under
+pressure, and drops and reorders nothing. The full table, with drops and
+reordering for every cell, is in `generated/tables/shring_sizing.csv`.
+
 ### Which parts matter
 
 Each row adds or removes one part of CEIO-W. Values are KV Mpps unless
@@ -264,12 +288,17 @@ marked otherwise.
 | CEIO-W with credits split evenly | 22.4 | 23.2, 66 K | 24.2 (P99.9 115 µs) |
 | CEIO-W with a fixed budget of 1536 | 23.9 | 22.8, 17 K | 23.1 (P99.9 236 µs) |
 | CEIO-W with a fixed budget equal to CEIO's total | 23.9 | 22.1, 31 K | 20.6 (P99.9 1367 µs) |
+| CEIO-W with a fixed budget of 128 | 23.9 | 21.6, 5 K | 24.2 (P99.9 116 µs) |
+| CEIO with warm buffers and 128 credits | 23.9 | 19.5, 185 K | 24.5 (P99.9 92 µs) |
 
 Warm buffers alone help CEIO only a little with CEIO's credit total, because
 its credits still let the set of buffers grow. The credit count matters as much
 as the pool order, though: CEIO with 128 credits matches CEIO-W on the
-overloaded core (23.9 Gbps), and with a LIFO pool it gets 24.4 Mpps under
-memory pressure, slightly more than CEIO-W. Following demand is worth 7 % on
+overloaded core (23.9 Gbps), and with a LIFO pool it gets 24.5 Mpps under
+memory pressure, slightly more than CEIO-W. The same setting falls to 19.5
+Mpps with 185 K dead writebacks in the dynamic run, and under flow churn it
+sends 80 to 99 % of packets to the slow path (below): a fixed credit count
+suits one scenario, while CEIO-W's ring sizes itself. Following demand is worth 7 % on
 the overloaded core, where an even split gives one queue the whole budget. The
 self-adjusting budget beats a fixed budget of 1536 under memory pressure by
 4 % and halves the tail latency, but only because it falls to its floor; a
@@ -283,13 +312,13 @@ them is active, sending 60 Gbps of 512-byte packets in total, with no
 congestion control. Each cell is the share of packets that went through the
 slow path, then P99 latency in µs.
 
-| Flows | Slot | Baseline | CEIO (1 s idle timer) | CEIO (idle timer = slot) | CEIO-W |
-|---|---|---|---|---|---|
-| 16 | 100 µs | 0 % / 1.4 | 0 % / 1.4 | 0 % / 1.4 | 0 % / 1.4 |
-| 128 | 100 µs | 0 % / 1.4 | 0 % / 1.4 | 81 % / 2.6 | 0 % / 1.4 |
-| 512 | 100 µs | 0 % / 1.5 | 0 % / 1.5 | 95 % / 2.7 | 0 % / 1.5 |
-| 2048 | 100 µs | 0 % / 1.5 | 19 % / 2.5 | 98 % / 2.7 | 0 % / 1.5 |
-| 2048 | 1 ms | 0 % / 1.4 | 28 % / 3.4 | 13 % / 2.5 | 0 % / 1.4 |
+| Flows | Slot | Baseline | CEIO (1 s idle timer) | CEIO (idle timer = slot) | CEIO, warm buffers, 128 credits | CEIO-W |
+|---|---|---|---|---|---|---|
+| 16 | 100 µs | 0 % / 1.4 | 0 % / 1.4 | 0 % / 1.4 | 0 % / 1.4 | 0 % / 1.4 |
+| 128 | 100 µs | 0 % / 1.4 | 0 % / 1.4 | 81 % / 2.6 | 80 % / 3.5 | 0 % / 1.4 |
+| 512 | 100 µs | 0 % / 1.5 | 0 % / 1.5 | 95 % / 2.7 | 93 % / 2.9 | 0 % / 1.5 |
+| 2048 | 100 µs | 0 % / 1.5 | 19 % / 2.5 | 98 % / 2.7 | 98 % / 2.8 | 0 % / 1.5 |
+| 2048 | 1 ms | 0 % / 1.4 | 28 % / 3.4 | 13 % / 2.5 | 99 % / 2.7 | 0 % / 1.4 |
 
 CEIO gives credits to flows, and that doesn't work well when flows keep
 coming and going. With the 1-second idle timer from the paper, idle flows
@@ -328,7 +357,8 @@ Five seeds, KV Mpps as the mean with the lowest and highest in brackets:
   deliver 27.3 Gbps, while Toasty delivers 48.9 Gbps and drops 47 % of the
   packets.
 - While a flow returns to the fast path, the NIC holds its new packets
-  on-chip. The largest hold in these runs was 641 packets (about 92 KB).
+  on-chip. The largest hold in these runs was 886 packets (about 450 KB, in
+  the single-core KV run with 512-byte packets).
 - CEIO-W needs a NIC that can send a packet to its own memory when a receive
   ring is empty, instead of dropping it. That hasn't been tested on real
   hardware.

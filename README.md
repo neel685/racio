@@ -188,7 +188,7 @@ docker run --rm -v "$PWD/docs:/ceio-sim/docs" ceio-w
 
 ## Tests
 
-There are 155 C++ tests and 10 tests for the Python scripts. Besides normal
+There are 158 C++ tests and 10 tests for the Python scripts. Besides normal
 unit tests, they check that known effects show up on their own in the model
 (leaky DMA, dead writebacks, drops under bursts), that every reproduced claim
 from the CEIO and Toasty papers holds, and that CEIO-W behaves as described.

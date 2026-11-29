@@ -44,6 +44,8 @@ Paper scenarios (replace the options above)
   --preset=dynamic|burst|mixed   [CEIO] Fig. 4a/10a, Fig. 4b/10b, Table 4
   --scheme=NAME              baseline|hostcc|shring|ceio|toasty|ceio-w (with DCTCP)
   --warm=1                   ablation: CEIO with a LIFO pool + eager TX
+  --ceio-credits=N           CEIO total credits (default: DDIO bytes / buffer size)
+  --shring-ring=N            ShRing shared ring entries (default 4096)
   --w-budget=F               CEIO-W initial budget as a fraction of Eq. (1) (default 0.5)
   --w-static=1               CEIO-W with a fixed budget
   --w-equal=1                CEIO-W with an equal split instead of adaptive allocation
@@ -118,6 +120,7 @@ exp::Scenario build_preset(Opts& o, const std::string& preset) {
   const exp::Scheme scheme = exp::scheme_from_name(o.str("scheme", "baseline"));
   exp::SchemeOptions so;
   so.warm_pool = o.num("warm", 0) != 0;
+  so.shring_ring = static_cast<std::uint32_t>(o.num("shring-ring", so.shring_ring));
   exp::KvWorkload kv;
   kv.demand_gbps = o.num("kv-demand", kv.demand_gbps);
   const Tick phase = from_us(o.num("phase-ms", 2) * 1000);
@@ -142,6 +145,8 @@ exp::Scenario build_preset(Opts& o, const std::string& preset) {
   }
   s.seed = static_cast<std::uint64_t>(o.num("seed", 1));
   s.pressure.gbytes_per_s = o.num("pressure", 0);
+  const double credits = o.num("ceio-credits", 0);
+  if (credits > 0) s.ceio.total_credits = static_cast<std::int64_t>(credits);
   apply_ceio_w_options(o, s);
   const double cc_kb = o.num("ceio-cc-kb", -1);
   if (cc_kb >= 0) s.ceio.cc_threshold_bytes = static_cast<std::uint64_t>(cc_kb * 1024);
