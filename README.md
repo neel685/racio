@@ -28,23 +28,25 @@ CEIO-W puts the two together. In CEIO a credit only counts how many packets
 are in flight, not which buffers they land in. A FIFO buffer pool can still
 cycle through thousands of different buffers, which spreads the traffic over
 far more cache than the credits suggest. In CEIO-W a credit is an actual
-buffer posted to the NIC, and freed buffers are reused warm, so the limit
-applies to the cache footprint itself.
+receive buffer, posted or in use, and freed buffers are reused warm, so the
+traffic stays in a much smaller part of the cache.
 
 ## Results in short
 
 All numbers come from the simulator, not from hardware.
 
-| | CEIO | CEIO-W |
-|---|---|---|
-| Different buffers used by one KV core below capacity | 8,192 | 20 |
-| PCIe write hit rate in that run | 0.10 | 0.99 |
-| Dead writebacks in the dynamic-flow scenario | 455 K | 25 K |
-| Goodput of an overloaded KV core | 16.2 Gbps | 23.9 Gbps |
-| 8 KV flows next to a 100 GB/s memory-heavy program | 2.8 Mpps | 25.3 Mpps |
-| Packets on the slow path with 2048 flows coming and going | up to 98 % | 0 % |
+| | CEIO | Toasty | CEIO-W |
+|---|---|---|---|
+| Different buffers used by one KV core below capacity | 8,192 | 71 | 22 |
+| PCIe write hit rate in that run | 0.10 | 0.99 | 0.99 |
+| Goodput of an overloaded KV core, 2 ms run | 16.2 Gbps | 17.8 | 23.9 |
+| The same over 50 ms | 19.4 Gbps | 16.2 | 24.0 |
+| 8 KV flows next to a 100 GB/s memory-heavy program | 2.8 Mpps | 18.1 | 24.0 |
+| Packets on the slow path with 2048 flows coming and going | 19 to 98 % | no slow path | 0 % |
 
-Neither design drops or reorders packets in any of the experiments.
+CEIO-W dropped and reordered no packets in any of these experiments. The CEIO
+model dropped some in two of the mixed-flow runs, which the real design should
+not.
 
 <p align="center">
   <img src="docs/figures/memory_pressure.png" width="49%" alt="Throughput with and without a memory co-runner">
@@ -52,7 +54,10 @@ Neither design drops or reorders packets in any of the experiments.
 </p>
 
 CEIO-W is not better everywhere. When memory isn't under pressure, ShRing and
-Toasty match it or beat it in several of the scenarios. The full set of
+Toasty beat it in most of the scenarios. Next to the memory-heavy program, a
+ShRing ring sized to fit the cache is 8 % faster with a lower tail latency,
+though it drops and reorders packets, and CEIO with a LIFO pool and a
+hand-picked 128 credits is 2 % faster. The full set of
 results, including those cases, is in [docs/results.md](docs/results.md).
 
 ## How CEIO-W works
@@ -62,8 +67,8 @@ It changes four things in CEIO:
 1. **The ring is the credit pool.** The driver never posts more buffers to a
    receive queue than that queue's credit target. A credit is a buffer that
    is either posted or holding a packet the application hasn't finished. When
-   the ring runs empty the NIC sends the flow's packets to its own memory, the
-   same way CEIO does when credits run out. CEIO's NIC has to poll counters to
+   a packet would be dropped for lack of a posted buffer, the NIC sends that
+   flow to its own memory instead, the way CEIO does when credits run out. CEIO's NIC has to poll counters to
    notice this, and flows can overshoot in the meantime. Here the NIC notices
    right away.
 2. **Warm buffers.** Freed buffers go back on a stack (LIFO), and replies are
@@ -71,7 +76,7 @@ It changes four things in CEIO:
    This is taken from Toasty.
 3. **Credits follow demand.** Each queue's target is ten times the number of
    packets it handled in a recent batch, which is Toasty's estimate for how
-   many buffers a queue needs. Targets are scaled down when their sum goes
+   many buffers a queue needs, and at least 5 µs of its arrival rate. Targets are scaled down when their sum goes
    over a global budget. RDMA flows get a small fixed cap, since the CPU never
    reads their data.
 4. **The budget adjusts itself.** The host checks its own LLC miss counters.
@@ -190,8 +195,9 @@ docker run --rm -v "$PWD/docs:/ceio-sim/docs" ceio-w
 
 There are 158 C++ tests and 10 tests for the Python scripts. Besides normal
 unit tests, they check that known effects show up on their own in the model
-(leaky DMA, dead writebacks, drops under bursts), that every reproduced claim
-from the CEIO and Toasty papers holds, and that CEIO-W behaves as described.
+(leaky DMA, dead writebacks, drops under bursts), that the claims from the CEIO
+and Toasty papers listed in docs/results.md hold, and that CEIO-W behaves as
+described.
 They pass with both GCC and Clang.
 
 ## Documentation
@@ -212,7 +218,7 @@ They pass with both GCC and Clang.
   speedups over the baseline don't show up in this model.
   [docs/results.md](docs/results.md) discusses why.
 - CEIO-W assumes the NIC can send a packet to its own memory when a receive
-  ring is empty, instead of dropping it. That hasn't been tried on real
+  queue has no buffer left, instead of dropping it. That hasn't been tried on real
   hardware.
 
 ## References

@@ -2,7 +2,7 @@
 
   python -m ceiosim --list
   python -m ceiosim                      # everything, full sweeps
-  python -m ceiosim --quick              # reduced sweeps (about a minute)
+  python -m ceiosim --quick              # reduced sweeps
   python -m ceiosim --only footprint,flow_churn --jobs 8
 """
 
@@ -22,7 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ceiosim", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--list", action="store_true", help="list experiments and exit")
     p.add_argument("--only", default="", help="comma-separated experiment names")
-    p.add_argument("--quick", action="store_true", help="reduced sweeps (minutes instead of tens of minutes)")
+    p.add_argument("--quick", action="store_true", help="reduced sweeps")
     p.add_argument("--jobs", type=int, default=None, help="parallel simulations (default: cores - 1)")
     p.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
     p.add_argument("--cache", type=Path, default=DEFAULT_CACHE)

@@ -193,8 +193,10 @@ TEST(CeioW, ABurstingFlowDoesNotPushItsQueueMatesToTheSlowPath) {
   }
   const Results r = run(s);
   EXPECT_GT(r.ceio.slow_packets, 0u);  // the bursts do use the slow path
-  for (const auto& f : r.flows)
-    if (f.id != 2) EXPECT_EQ(f.slow_packets, 0u) << "flow " << f.id;
+  for (const auto& f : r.flows) {
+    if (f.id == 2) continue;
+    EXPECT_EQ(f.slow_packets, 0u) << "flow " << f.id;
+  }
   EXPECT_EQ(r.reordered + r.drops_nic, 0u);
 }
 

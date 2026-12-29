@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build, test, and regenerate every table and figure of docs/results.md.
 #
-#   scripts/reproduce.sh           # full sweeps (~tens of minutes on 8 cores)
-#   scripts/reproduce.sh --quick   # reduced sweeps (a few minutes)
+#   scripts/reproduce.sh           # full sweeps (a few minutes on 8 cores)
+#   scripts/reproduce.sh --quick   # reduced sweeps
 #
 # Extra arguments are passed to `python -m ceiosim` (e.g. --jobs 16, --only flow_churn).
 set -euo pipefail

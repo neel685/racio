@@ -125,10 +125,11 @@ DMA, which is why we search for this point instead.
 ### 3.5 What the model gets wrong
 
 - **Wasted writebacks cost less throughput than on real hardware.** The
-  model shows the same cause as Toasty: with a large FIFO pool, PCIe write
-  hits drop from about 0.9 to 0.1, dead writebacks go up 4 to 10 times, and
-  DRAM write traffic roughly triples. But throughput only falls by 13 % for
-  NAT, against up to 78 % in the paper. Private L2 caches, hardware
+  model shows the same cause as Toasty: for L2Fwd with a large FIFO pool
+  instead of Toasty, PCIe write hits drop from 0.90 to 0.10 and dead writebacks
+  and DRAM write traffic go up 10 to 15 times, but throughput falls by only
+  1 %. Toasty gains 21 % for NAT here, while its paper reports gains of up to
+  78 % (for IDS). Private L2 caches, hardware
   prefetchers and the non-inclusive LLC aren't modelled, so a wasted
   writeback only costs DRAM bandwidth here. Results about cache footprint and
   DRAM traffic are more trustworthy than throughput, which is probably on the
@@ -224,7 +225,7 @@ pool.
 | Switching back to the fast path | Once a slow flow has credits for its whole backlog, the NIC holds new arrivals on-chip, pushes the backlog into the fast ring (one credit each), then lets the held packets through and switches the rule back. Held packets beyond the available credits go back to on-NIC memory | Sec. 4.1 describes pausing, draining and re-enabling; this keeps every flow in order without any reordering |
 | RDMA flows on the slow path | Drained by the NIC cores when the last packet of a message arrives | Sec. 4.1 |
 | NIC cores | 16 Arm cores; each flow is pinned to one; moving a slow-path packet takes 150 ns, so about 6.7 Mpps per flow | Sec. 4.1 assigns a NIC core to each flow. This puts one flow's slow path at about a third of the fast path at 512 B to 1 KB and equal at 4 KB, as in Fig. 11 |
-| On-NIC memory | 16 GB, 500 ns latency, 400 Gbps | BlueField-3. The slow path adds about 1.5 µs at low load, in line with Table 3 |
+| On-NIC memory | 16 GB, 500 ns latency, 400 Gbps | BlueField-3. The slow path adds about 1.2 µs on average at low load, in line with Table 3 |
 | Telling the sender to slow down | Once a flow has more than 32 KB waiting in NIC memory, its slow-path packets are ECN-marked and the NIC notifies the sender directly, at most once per 50 µs per flow | Sec. 4.1; the 50 µs matches DCQCN's notification timer |
 | Idle flows | 1 s timer; credits handed out again; 32 flows reactivated every 100 µs | Sec. 4.1 |
 | RDMA packet size | 4 KB | The usual RoCE MTU; also keeps the per-packet NIC-core cost reasonable for large transfers |
@@ -238,8 +239,8 @@ overloaded KV core with a 4096-entry ring:
 
 | Credits | Core hit rate | Goodput |
 |---|---|---|
-| 3072 | 0.50 | 16.3 Gbps |
-| 768 | 0.85 | 18.8 Gbps |
+| 3072 | 0.46 | 16.2 Gbps |
+| 768 | 0.95 | 21.8 Gbps |
 | 128 (almost everything pulled from the slow path) | 1.00 | 23.9 Gbps |
 
 The credits count buffers, not how much cache those buffers take up. This is

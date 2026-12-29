@@ -152,13 +152,48 @@ Made by `python -m ceiosim`, so please don't edit it by hand. The discussion of 
 
 ![Flow churn ([CEIO] Fig. 12)](../figures/flow_churn.png)
 
+## Other runs quoted in the text
+
+### Other runs quoted in the text
+
+| Run | Scheme | Goodput Gbps | Mpps | Core hit rate | P50 µs | P99.9 µs | Dropped % | Slow path % |
+|---|---|---|---|---|---|---|---|---|
+| Overloaded core, 2 ms | baseline | 15.95 | 3.89 | 0.29 | 725.6 | 1110 | 0.0 | 0 |
+| Overloaded core, 2 ms | ceio | 16.23 | 3.96 | 0.46 | 729.8 | 1089 | 0.0 | 72 |
+| Overloaded core, 2 ms | toasty | 17.79 | 4.34 | 0.75 | 476.1 | 868 | 0.0 | 0 |
+| Overloaded core, 2 ms | ceio-w | 23.90 | 5.84 | 1.00 | 295.7 | 370 | 0.0 | 100 |
+| Overloaded core, 10 ms | baseline | 16.08 | 3.93 | 0.28 | 2088.1 | 2088 | 28.6 | 0 |
+| Overloaded core, 10 ms | ceio | 18.83 | 4.60 | 0.82 | 1904.2 | 3096 | 0.0 | 94 |
+| Overloaded core, 10 ms | toasty | 16.46 | 4.02 | 0.38 | 1979.7 | 2093 | 26.1 | 0 |
+| Overloaded core, 10 ms | ceio-w | 24.02 | 5.86 | 1.00 | 595.6 | 969 | 0.0 | 100 |
+| Overloaded core, 50 ms | baseline | 16.12 | 3.93 | 0.27 | 2088.1 | 2088 | 36.1 | 0 |
+| Overloaded core, 50 ms | ceio | 19.41 | 4.74 | 0.89 | 6878.7 | 13006 | 0.0 | 99 |
+| Overloaded core, 50 ms | toasty | 16.21 | 3.96 | 0.29 | 2088.8 | 2093 | 35.5 | 0 |
+| Overloaded core, 50 ms | ceio-w | 24.05 | 5.87 | 1.00 | 2097.2 | 3966 | 0.0 | 100 |
+| Overloaded core, 2 ms | ceio, 768 credits | 21.79 | 5.32 | 0.95 | 513.8 | 633 | 0.0 | 99 |
+| Overloaded core, 2 ms | ceio, 128 credits | 23.89 | 5.83 | 1.00 | 297.8 | 372 | 0.0 | 100 |
+| Overloaded NAT core, no congestion control | toasty | 48.89 | 11.94 | 0.65 | 1493.2 | 1646 | 47.4 | 0 |
+| Overloaded NAT core, no congestion control | ceio | 27.31 | 6.67 | 0.93 | 2852.1 | 4303 | 0.0 | 96 |
+| Overloaded NAT core, no congestion control | ceio-w | 27.31 | 6.67 | 0.93 | 2919.2 | 4361 | 0.0 | 96 |
+| 8 KV + 100 GB/s, 512 B packets | toasty | 64.00 | 15.63 | 0.91 | 1.3 | 1 | 0.0 | 0 |
+| 8 KV + 100 GB/s, 512 B packets | ceio-w | 64.00 | 15.63 | 0.91 | 1.3 | 1 | 0.0 | 0 |
+| 8 KV + 100 GB/s, 1024 B packets | toasty | 64.00 | 7.81 | 0.95 | 1.4 | 2 | 0.0 | 0 |
+| 8 KV + 100 GB/s, 1024 B packets | ceio-w | 64.00 | 7.81 | 0.95 | 1.4 | 2 | 0.0 | 0 |
+| 8 KV, no co-runner | ceio-w, fixed budget of 128 | 37.64 | 32.68 | 1.00 | 1.5 | 106 | 0.0 | 17 |
+| 8 KV, no co-runner, 32 KB congestion threshold | ceio | 29.40 | 25.52 | 0.99 | 2.6 | 306 | 0.0 | 18 |
+| 8 KV, no co-runner, 32 KB congestion threshold | ceio-w | 36.84 | 31.98 | 0.99 | 7.0 | 390 | 0.0 | 22 |
+| 8 KV, no co-runner, 512 KB congestion threshold | ceio | 36.29 | 31.51 | 0.99 | 518.0 | 1879 | 0.0 | 63 |
+| 8 KV, no co-runner, 512 KB congestion threshold | ceio-w | 47.71 | 41.41 | 1.00 | 444.6 | 768 | 0.0 | 78 |
+| 8 KV, no co-runner, 2048 KB congestion threshold | ceio | 45.82 | 39.77 | 0.99 | 2734.7 | 4073 | 0.0 | 100 |
+| 8 KV, no co-runner, 2048 KB congestion threshold | ceio-w | 54.92 | 47.67 | 1.00 | 1132.5 | 1837 | 0.0 | 100 |
+
 ## Different seeds
 
 ### Different seeds: KV Mpps mean (lowest to highest)
 
 Seeds: 1, 2, 3, 4, 5.
 
-| Case | Toasty | CEIO | CEIO-W |
-|---|---|---|---|
-| pressure | 18.6 (17.8 to 19.4) | 2.8 (2.8 to 2.8) | 24.0 (24.0 to 24.1) |
-| dynamic | 28.2 (28.1 to 28.2) | 17.1 (16.6 to 17.6) | 23.0 (22.7 to 23.6) |
+| Case | ShRing | Toasty | CEIO | CEIO-W |
+|---|---|---|---|---|
+| pressure | 13.9 (12.0 to 15.7) | 18.6 (17.8 to 19.4) | 2.8 (2.8 to 2.8) | 24.0 (24.0 to 24.1) |
+| dynamic | 33.9 (33.9 to 33.9) | 28.2 (28.1 to 28.2) | 17.1 (16.6 to 17.6) | 23.0 (22.7 to 23.6) |

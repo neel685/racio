@@ -32,13 +32,15 @@ ceio_run --testbed=toasty --app=APP --pool=P --ring=4096 [--toasty=full] --satur
 | IDS | 28.1 | 28.1 | 28.5 | 1.00 (0.10) | 0.0 GB/s (3.6) |
 
 The order is the same as in the paper: Toasty does at least as well as a
-hand-sized pool, and both beat the default. The reason is also the same.
-Toasty ends up using only 90 to 620 buffers instead of all 16,384, almost
-every DMA write finds its buffer already in the cache, and the dead
-writebacks that waste DRAM bandwidth go away.
+hand-sized pool, and both do at least as well as the default. For L2Fwd and
+IDS the reason is also the same: Toasty uses only 621 and 90 buffers instead
+of all 16,384, 90 to 100 % of DMA writes find their buffer already in the
+cache, and most dead writebacks go away. NAT is less clean. Its dead
+writebacks drop from 31,547 to 425, but at saturation it still touches 6,263
+buffers, only 22 % of its DMA writes hit, and its DRAM traffic doesn't fall.
 
-The throughput gains are smaller than in the paper, though: 21 % for NAT,
-where the paper reports up to 78 %. The model has no private L2 cache or
+The throughput gains are smaller than in the paper, though: 21 % for NAT and
+about 1 % for L2Fwd and IDS, where the paper reports up to 78 % (for IDS). The model has no private L2 cache or
 hardware prefetcher, so a wasted writeback only costs DRAM bandwidth here
 (spec.md, Sec. 3.5).
 
@@ -69,16 +71,18 @@ eRPC-style key-value server with 144-byte requests, and DCTCP on the senders.
 
 ### CEIO's mechanisms
 
-The tests in `tests/policy/test_ceio.cpp` check each of these.
+The tests in `tests/policy/test_ceio.cpp` check most of these, as trends rather
+than exact values. The numbers come from the setups in those tests, so they are
+not in the generated tables.
 
 | Claim in the paper | What the model shows |
 |---|---|
-| Credits stop leaky DMA (Fig. 9) | On an overloaded KV core with a 4096-entry ring, the CPU hit rate goes from 0.29 to 0.50, goodput goes up, and nothing is dropped |
-| The slow path is only slow for small messages (Fig. 11) | It reaches 33 % of fast-path throughput at 512 B to 1 KB, 55 % at 2 KB and 100 % at 4 KB |
-| The slow path adds some latency (Table 3) | About 1.5 µs at low load |
-| `async_recv` is faster than `recv` (Sec. 4.2) | 23.9 vs 19.6 Gbps when the slow path is busy |
-| Large RDMA messages get pushed to the slow path (Sec. 4.1) | They do, and the KV core's hit rate goes from 0.31 to 0.73 with no drops |
-| Buffering on the NIC means no drops (Sec. 3) | No drops in any scenario below; every other scheme drops some |
+| Credits stop leaky DMA (Fig. 9) | On an overloaded KV core with a 4096-entry ring, the CPU hit rate goes from 0.29 to 0.46, goodput goes up slightly (15.9 to 16.2 Gbps in 2 ms), and nothing is dropped |
+| The slow path is only slow for small messages (Fig. 11) | It reaches 31 % of fast-path throughput at 512 B to 1 KB, 53 % at 2 KB and 100 % at 4 KB |
+| The slow path adds some latency (Table 3) | About 1.2 µs on average at low load |
+| `async_recv` is faster than `recv` (Sec. 4.2) | 23.9 vs 18.2 Gbps when the slow path is busy |
+| Large RDMA messages get pushed to the slow path (Sec. 4.1) | They do for 4 MB messages, and the KV core's hit rate goes from 0.31 to 0.78 with no drops. With 64 KB or 1 MB messages the RDMA flow keeps its credits |
+| Buffering on the NIC means no drops (Sec. 3) | Holds in the dynamic, burst and churn runs. In the mixed 6:2 and 4:4 runs the model drops 1,052 and 369 packets, which the real design should not |
 | Packets stay in order (Sec. 4.2) | No reordered packets in any CEIO run |
 
 ### Dynamic flows (CEIO Fig. 4a and 10a)
@@ -135,13 +139,14 @@ ceio_run --preset=mixed --cpu-flows=N --scheme=S
 Several things agree. The baseline gets worse as LineFS flows replace KV
 flows: four KV cores reach 12.7 Mpps when they would manage about 4 Mpps each
 on their own. ShRing beats the baseline, as the paper says (up to 1.7x
-there). CEIO is the only scheme that never drops a packet, and the LineFS
-flows keep their throughput under it.
+there). CEIO drops nothing in the dynamic and burst runs, where every other
+scheme drops some, and the LineFS flows keep their throughput under it.
 
-The main disagreement is throughput. Here CEIO does not beat the baseline,
-ShRing or Toasty on KV throughput, while the paper reports 2 to 2.9 times
-more. HostCC also ends up below the baseline, where the paper has it up to
-1.3 times above.
+The main disagreement is throughput. Here CEIO stays below the baseline,
+ShRing and Toasty on KV throughput in almost every case (in the 2:6 mix it is
+level with ShRing and Toasty and above the baseline), while the paper reports
+2 to 2.9 times more. HostCC also ends up below the baseline in most cases,
+where the paper has it up to 1.3 times above.
 
 ## 3. Why CEIO's speedups don't reproduce
 
@@ -152,19 +157,23 @@ quickly enough that each core's backlog stays at a few hundred packets, and
 the baseline KV cores keep a cache hit rate of 0.98. CEIO gains by removing
 cache misses, and the paper reports 88 % misses for its baseline. We only
 see backlogs like that under sustained overload with no congestion control,
-and there CEIO does win (hit rate 0.29 to 0.50, with more goodput).
+and there CEIO does win (hit rate 0.29 to 0.46, with slightly more goodput,
+and 20 % more over 50 ms).
 
 **CEIO's congestion trigger trades throughput against latency, and the paper
 doesn't give its setting.** CEIO tells the sender to slow down once a flow's
 backlog in NIC memory passes some threshold. We limited these notifications
-to one per 50 µs per flow and tried a few thresholds:
+to one per 50 µs per flow and tried a few thresholds with eight KV flows, where
+the baseline gets 35.9 Mpps with a median latency of 18 µs:
 
-| Threshold | KV throughput | Median latency |
-|---|---|---|
-| 32 KB | 22.6 Mpps | 1.8 µs |
-| 512 KB or more | 33 to 34 Mpps (the baseline gets 31.6) | about 1.5 ms |
+| Threshold | CEIO | CEIO median latency | CEIO-W | CEIO-W median latency |
+|---|---|---|---|---|
+| 32 KB | 25.5 Mpps | 2.6 µs | 32.0 Mpps | 7.0 µs |
+| 512 KB | 31.5 Mpps | 0.5 ms | 41.4 Mpps | 0.4 ms |
+| 2 MB | 39.8 Mpps | 2.7 ms | 47.7 Mpps | 1.1 ms |
 
-We couldn't find a setting that gives both. We use 32 KB because it matches
+So with a large threshold both beat the baseline's throughput, at a much higher
+latency. We couldn't find a setting that gives both. We use 32 KB because it matches
 the paper's description: slow the sender down as soon as the slow path fills
 faster than it drains.
 
@@ -211,8 +220,22 @@ writebacks. Once the core is overloaded, Toasty's ring fills with unread
 packets and nothing stops it from growing, so it touches 6,046 buffers, its PCIe
 write hit rate falls to 0.72 and it delivers 17.8 Gbps. CEIO-W stops posting at
 its target and sends the excess to on-NIC memory, so it touches 848 buffers and
-delivers 23.9 Gbps (34% more than Toasty, 47% more than CEIO). All of its
+delivers 23.9 Gbps (34 % more than Toasty, 47 % more than CEIO). All of its
 packets take the slow path in this run.
+
+These runs measure 2 ms, and the gaps depend on that. Goodput in Gbps, with
+P99.9 latency in brackets:
+
+| Run length | Baseline | CEIO | Toasty | CEIO-W |
+|---|---|---|---|---|
+| 2 ms | 15.9 (1.1 ms) | 16.2 (1.1 ms) | 17.8 (0.9 ms) | 23.9 (0.4 ms) |
+| 10 ms | 16.1 (2.1 ms) | 18.8 (3.1 ms) | 16.5 (2.1 ms) | 24.0 (1.0 ms) |
+| 50 ms | 16.1 (2.1 ms) | 19.4 (13.0 ms) | 16.2 (2.1 ms) | 24.0 (4.0 ms) |
+
+Over 50 ms CEIO-W's lead over CEIO falls to 24 % and its lead over Toasty grows
+to 48 %. The baseline and Toasty also drop about 36 % of the packets by then.
+CEIO and CEIO-W drop nothing, so with no congestion control their backlog, and
+their latency, keep growing.
 
 ### Throughput in the paper's scenarios
 
@@ -271,8 +294,9 @@ A ring small enough to stay in the cache (512) beats CEIO-W next to the
 memory-heavy program, with a much lower tail, but the same size is far
 behind in the mixed runs, and large rings win without pressure but collapse
 with it. No size is best everywhere, and every size drops and reorders
-packets. CEIO-W needs no sizing, stays within 8 % of the best ShRing under
-pressure, and drops and reorders nothing. The full table, with drops and
+packets. CEIO-W needs no sizing, stays within 8 % of the best ShRing's
+throughput under pressure, and drops and reorders nothing, but its P99.9 there
+is four times higher. The full table, with drops and
 reordering for every cell, is in `generated/tables/shring_sizing.csv`.
 
 ### Which parts matter
@@ -297,7 +321,7 @@ as the pool order, though: CEIO with 128 credits matches CEIO-W on the
 overloaded core (23.9 Gbps), and with a LIFO pool it gets 24.5 Mpps under
 memory pressure, slightly more than CEIO-W. The same setting falls to 19.5
 Mpps with 185 K dead writebacks in the dynamic run, and under flow churn it
-sends 80 to 99 % of packets to the slow path (below): a fixed credit count
+sends 80 to 99 % of packets to the slow path from 128 flows up (below): a fixed credit count
 suits one scenario, while CEIO-W's ring sizes itself. Following demand is worth 7 % on
 the overloaded core, where an even split gives one queue the whole budget. The
 self-adjusting budget beats a fixed budget of 1536 under memory pressure by
@@ -337,10 +361,13 @@ enough capacity at this load, so churn only showed up as extra latency.
 
 Five seeds, KV Mpps as the mean with the lowest and highest in brackets:
 
-| Run | Toasty | CEIO | CEIO-W |
-|---|---|---|---|
-| Next to a 100 GB/s memory-heavy program | 18.6 (17.8 to 19.4) | 2.8 (2.8 to 2.8) | 24.0 (24.0 to 24.1) |
-| Dynamic flows, whole run | 28.2 (28.1 to 28.2) | 17.1 (16.6 to 17.6) | 23.0 (22.7 to 23.6) |
+| Run | ShRing | Toasty | CEIO | CEIO-W |
+|---|---|---|---|---|
+| Next to a 100 GB/s memory-heavy program | 13.9 (12.0 to 15.7) | 18.6 (17.8 to 19.4) | 2.8 (2.8 to 2.8) | 24.0 (24.0 to 24.1) |
+| Dynamic flows, whole run | 33.9 (33.9 to 33.9) | 28.2 (28.1 to 28.2) | 17.1 (16.6 to 17.6) | 23.0 (22.7 to 23.6) |
+
+The seed only changes memory addresses, not when packets arrive, so these
+ranges don't show how sensitive the results are to traffic.
 
 ### Caveats
 
@@ -360,7 +387,7 @@ Five seeds, KV Mpps as the mean with the lowest and highest in brackets:
   on-chip. The largest hold in these runs was 886 packets (about 450 KB, in
   the single-core KV run with 512-byte packets).
 - CEIO-W needs a NIC that can send a packet to its own memory when a receive
-  ring is empty, instead of dropping it. That hasn't been tested on real
+  queue has no buffer left, instead of dropping it. That hasn't been tested on real
   hardware.
 - CEIO-W uses CEIO's congestion trigger. A trigger designed for CEIO-W could
   change the comparisons without memory pressure, in either direction.

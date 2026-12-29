@@ -359,11 +359,53 @@ def _rq3():
     return runs, build
 
 
+# Runs quoted in the text that no table above covers: (group, name, arguments).
+_OVER = ("--testbed=ceio", "--app=kv", "--pkt=512", "--pool=8192", "--ring=4096", "--warmup-ms=1", "--rate=26")
+_NAT = ("--testbed=toasty", "--app=nat", "--rate=100", "--pool=16384", "--ring=4096")
+_KV8 = ("--testbed=ceio", "--app=kv", "--cores=8", "--rate=64", "--pool=8192", "--ring=4096", "--dctcp=1",
+        "--warmup-ms=2", "--measure-ms=10", "--pressure=100")
+_MIX8 = ("--preset=mixed", "--cpu-flows=8")
+QUOTED = [
+    *[(f"Overloaded core, {ms} ms", s, (*_OVER, f"--measure-ms={ms}", f"--scheme={s}"))
+      for ms in (2, 10, 50) for s in ("baseline", "ceio", "toasty", "ceio-w")],
+    *[("Overloaded core, 2 ms", f"ceio, {c} credits", (*_OVER, "--measure-ms=2", "--scheme=ceio", f"--ceio-credits={c}"))
+      for c in (768, 128)],
+    *[("Overloaded NAT core, no congestion control", s, (*_NAT, f"--scheme={s}")) for s in ("toasty", "ceio", "ceio-w")],
+    *[(f"8 KV + 100 GB/s, {b} B packets", s, (*_KV8, f"--pkt={b}", f"--scheme={s}"))
+      for b in (512, 1024) for s in ("toasty", "ceio-w")],
+    ("8 KV, no co-runner", "ceio-w, fixed budget of 128",
+     (*_MIX8, "--scheme=ceio-w", "--w-static=1", "--w-budget=0.0416667")),
+    *[(f"8 KV, no co-runner, {kb} KB congestion threshold", s, (*_MIX8, f"--scheme={s}", f"--ceio-cc-kb={kb}"))
+      for kb in (32, 512, 2048) for s in ("ceio", "ceio-w")],
+]
+
+
+@experiment("quoted_runs", "Other runs quoted in the text")
+def _quoted():
+    def runs(quick):
+        return [Run.of(*a, group=g, variant=n) for g, n, a in QUOTED]
+
+    def build(res, quick, figdir):
+        t = report.Table("quoted_runs", "Other runs quoted in the text",
+                         ["Run", "Scheme", "Goodput Gbps", "Mpps", "Core hit rate", "P50 µs", "P99.9 µs",
+                          "Dropped %", "Slow path %"])
+        for g, n, _ in QUOTED:
+            r = pick(res, group=g, variant=n)
+            sent = max(1, r["sent_packets"])
+            t.add(g, n, f"{r['goodput_gbps']:.2f}", f"{r['mpps']:.2f}", f"{r['queues'][0]['llc_read_hit_rate']:.2f}",
+                  f"{r['latency']['p50_us']:.1f}", f"{r['latency']['p999_us']:.0f}",
+                  f"{100 * r['drops_nic'] / sent:.1f}",
+                  f"{100 * r.get('ceio', {}).get('slow_packets', 0) / sent:.0f}")
+        return [t]
+
+    return runs, build
+
+
 @experiment("seeds", "Different seeds")
 def _seeds():
     cases = {"pressure": ("--preset=mixed", "--cpu-flows=8", "--pressure=100"),
              "dynamic": ("--preset=dynamic", "--phase-ms=2")}
-    schemes = ["toasty", "ceio", "ceio-w"]
+    schemes = ["shring", "toasty", "ceio", "ceio-w"]
 
     def seeds(quick):
         return [1, 2] if quick else [1, 2, 3, 4, 5]

@@ -20,12 +20,12 @@ simulator (the numbers are in [results.md](results.md)).
   the DDIO cache size divided by the buffer size (Eq. 1 in the paper). That
   assumes buffers fill the cache perfectly. With 512-byte packets in 2 KB
   buffers they only land in a quarter of the cache sets. On an overloaded
-  key-value core, 3072 credits give a hit rate of 0.50 and 768 credits give
-  0.85.
+  key-value core, 3072 credits give a hit rate of 0.46 and 768 credits give
+  0.95.
 - **Running out of credits is noticed late.** The NIC cores find out by
   polling packet counters, so a flow can overdraw while they catch up. The
-  slower the polling loop, the larger the overdraw (more than 10 credits at a
-  20 µs loop).
+  slower the polling loop, the larger the overdraw (23 credits at a 20 µs
+  loop).
 - **Credits are split evenly**, and bulk RDMA flows only lose theirs because
   CEIO returns credits late, once a whole message is done. That works for
   4 MB messages but not for 64 KB ones.
@@ -36,8 +36,8 @@ simulator (the numbers are in [results.md](results.md)).
 
 The driver never posts more buffers to a receive queue than the queue's
 target. A credit is a buffer that is either posted or holding a packet the
-application hasn't finished yet, so the limit covers every buffer the queue
-can touch, empty ones included.
+application hasn't finished yet, so empty buffers count too. Buffers used to
+fetch slow-path data and to send replies are not counted.
 
 When the ring is empty and the NIC's small on-chip queue for packets waiting
 on a descriptor is full, so that the packet would otherwise be dropped, the NIC
@@ -58,17 +58,18 @@ good, because their backlog outgrows the ring.
 
 This needs one thing from the hardware: when a receive queue has no posted
 buffer, the NIC must be able to redirect the packet rather than drop it. On
-BlueField this would be done by the data-path accelerator or a flow-table
-miss rule. We think that is a smaller ask than CEIO's, which needs NIC cores
-polling counters while packets are flowing, but it hasn't been tried on a
-real NIC.
+BlueField the data-path accelerator might be able to do this, but current NICs
+check for a free buffer after they have steered the packet, so it probably
+needs a change to the NIC. It hasn't been tried on a real one.
 
 ### Warm buffers
 
 Freed buffers go on a stack (LIFO) and replies are sent as soon as they are
 built, as in Toasty. Refills, slow-path drains and fast-path re-enables all
 pick up the most recently freed buffers, which are likely still in the cache.
-As a result the set of buffers in use stays close to the credit limit.
+As a result the NIC keeps writing to a small set of buffers. The set can still
+be larger than the credit limit, because slow-path fetches and replies take
+buffers from the same pool: an overloaded core touched 848.
 
 ### Credits follow demand
 
