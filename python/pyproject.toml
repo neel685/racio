@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ceiosim"
 version = "0.1.0"
-description = "Experiment harness for ceio-sim (CEIO, Toasty, CEIO-W)"
+description = "Experiment harness for ceio-sim (CEIO, Toasty, RaCIO)"
 requires-python = ">=3.10"
 dependencies = ["matplotlib>=3.7"]
 

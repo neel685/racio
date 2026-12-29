@@ -18,11 +18,11 @@ SCHEME_COLORS = {
     "shring": "#1baf7a",
     "toasty": "#eda100",
     "ceio": "#e87ba4",
-    "ceio-w": "#008300",
+    "racio": "#008300",
 }
-SCHEME_MARKERS = {"baseline": "o", "hostcc": "s", "shring": "^", "toasty": "D", "ceio": "v", "ceio-w": "P"}
+SCHEME_MARKERS = {"baseline": "o", "hostcc": "s", "shring": "^", "toasty": "D", "ceio": "v", "racio": "P"}
 SCHEME_LABELS = {"baseline": "Baseline", "hostcc": "HostCC", "shring": "ShRing", "toasty": "Toasty",
-                 "ceio": "CEIO", "ceio-w": "CEIO-W"}
+                 "ceio": "CEIO", "racio": "RaCIO"}
 INK, INK2, MUTED, GRID, SURFACE = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#fcfcfb"
 
 

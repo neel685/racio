@@ -281,14 +281,14 @@ TEST_P(PresetSmoke, DynamicFlowsRunAndSample) {
   if (GetParam() == exp::Scheme::kCeio) {
     EXPECT_TRUE(r.ceio_credits_conserved);
   }
-  if (GetParam() == exp::Scheme::kCeioW || GetParam() == exp::Scheme::kCeio) {
+  if (GetParam() == exp::Scheme::kRacio || GetParam() == exp::Scheme::kCeio) {
     EXPECT_EQ(r.drops_nic, 0u);
   }
 }
 
 INSTANTIATE_TEST_SUITE_P(Schemes, PresetSmoke,
                          ::testing::Values(exp::Scheme::kBaseline, exp::Scheme::kHostCc, exp::Scheme::kShRing,
-                                           exp::Scheme::kCeio, exp::Scheme::kToasty, exp::Scheme::kCeioW),
+                                           exp::Scheme::kCeio, exp::Scheme::kToasty, exp::Scheme::kRacio),
                          [](const auto& param_info) {
                            std::string n = exp::scheme_name(param_info.param);
                            for (char& c : n)
@@ -298,7 +298,7 @@ INSTANTIATE_TEST_SUITE_P(Schemes, PresetSmoke,
 
 TEST(Presets, SchemeNamesRoundTrip) {
   for (auto s : {exp::Scheme::kBaseline, exp::Scheme::kHostCc, exp::Scheme::kShRing, exp::Scheme::kCeio,
-                 exp::Scheme::kToasty, exp::Scheme::kCeioW})
+                 exp::Scheme::kToasty, exp::Scheme::kRacio})
     EXPECT_EQ(exp::scheme_from_name(exp::scheme_name(s)), s);
   EXPECT_THROW(exp::scheme_from_name("nope"), std::invalid_argument);
 }

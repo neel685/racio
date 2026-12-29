@@ -231,7 +231,7 @@ TEST(CacheEmergent, ConsumedLinesCompeteWithUnreadOnes) {
   // set's two DDIO ways hold one unread and one just-consumed line, and LRU evicts
   // the unread one. Leaky DMA can therefore start below the nominal DDIO capacity
   // (here at 50 %) unless consumed buffers are recycled into the DMA stream quickly,
-  // which is the behaviour Toasty and CEIO-W exploit.
+  // which is the behaviour Toasty and RaCIO exploit.
   SetAssocCache c(make(1024, 16, 2));
   constexpr std::uint64_t kLag = 1024, kLines = 16 * 1024;
   for (std::uint64_t l = 0; l < kLines + kLag; ++l) {

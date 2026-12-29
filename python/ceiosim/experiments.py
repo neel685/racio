@@ -16,7 +16,7 @@ from typing import Callable
 from . import report
 from .runner import Run, buffers_touched, bypass_gbps, kv_hit, kv_mpps, phase_means
 
-SCHEMES = ["baseline", "hostcc", "shring", "toasty", "ceio", "ceio-w"]
+SCHEMES = ["baseline", "hostcc", "shring", "toasty", "ceio", "racio"]
 
 
 @dataclass
@@ -217,20 +217,20 @@ SIZING_CASES = {"dynamic": ("--preset=dynamic", "--phase-ms=2"),
                 "8 KV + 100 GB/s": ("--preset=mixed", "--cpu-flows=8", "--pressure=100")}
 
 
-@experiment("shring_sizing", "ShRing shared-ring size against CEIO-W (whole-run KV Mpps)")
+@experiment("shring_sizing", "ShRing shared-ring size against RaCIO (whole-run KV Mpps)")
 def _shring_sizing():
     def runs(quick):
         out = []
         for case, a in SIZING_CASES.items():
             for ring in SHRING_RINGS:
                 out.append(Run.of(*a, "--scheme=shring", f"--shring-ring={ring}", case=case, variant=f"shring-{ring}"))
-            out.append(Run.of(*a, "--scheme=ceio-w", case=case, variant="ceio-w"))
+            out.append(Run.of(*a, "--scheme=racio", case=case, variant="racio"))
         return out
 
     def build(res, quick, figdir):
-        names = [f"shring-{r}" for r in SHRING_RINGS] + ["ceio-w"]
-        t = report.Table("shring_sizing", "ShRing ring size vs CEIO-W: KV Mpps (P99.9 µs) [drops / reordered]",
-                         ["Scenario", *[f"ShRing {r}" for r in SHRING_RINGS], "CEIO-W"])
+        names = [f"shring-{r}" for r in SHRING_RINGS] + ["racio"]
+        t = report.Table("shring_sizing", "ShRing ring size vs RaCIO: KV Mpps (P99.9 µs) [drops / reordered]",
+                         ["Scenario", *[f"ShRing {r}" for r in SHRING_RINGS], "RaCIO"])
         for case in SIZING_CASES:
             cells = []
             for v in names:
@@ -243,7 +243,7 @@ def _shring_sizing():
 
 
 # ---------------------------------------------------------------------------
-# CEIO-W research questions
+# RaCIO research questions
 # ---------------------------------------------------------------------------
 
 KV1 = ("--testbed=ceio", "--app=kv", "--pkt=512", "--pool=8192", "--ring=4096", "--warmup-ms=1", "--measure-ms=2")
@@ -251,7 +251,7 @@ KV1 = ("--testbed=ceio", "--app=kv", "--pkt=512", "--pool=8192", "--ring=4096", 
 
 @experiment("footprint", "Cache footprint (one KV core, 4096 ring, no CC)")
 def _rq1():
-    schemes = ["baseline", "ceio", "toasty", "ceio-w"]
+    schemes = ["baseline", "ceio", "toasty", "racio"]
 
     def runs(quick):
         return [Run.of(*KV1, f"--rate={g}", f"--scheme={s}", gbps=g, scheme=s) for g in (15, 26) for s in schemes]
@@ -283,14 +283,14 @@ def _rq1():
 
 
 ABLATION = [("CEIO", ("--scheme=ceio",)), ("CEIO + warm buffers only", ("--scheme=ceio", "--warm=1")),
-            ("CEIO-W (all mechanisms)", ("--scheme=ceio-w",)), ("CEIO-W, equal split instead of adaptive allocation", ("--scheme=ceio-w", "--w-equal=1")),
-            ("CEIO-W, fixed budget", ("--scheme=ceio-w", "--w-static=1")),
-            ("CEIO-W, static Eq. (1) budget", ("--scheme=ceio-w", "--w-static=1", "--w-budget=1")),
+            ("RaCIO (all mechanisms)", ("--scheme=racio",)), ("RaCIO, equal split instead of adaptive allocation", ("--scheme=racio", "--racio-equal=1")),
+            ("RaCIO, fixed budget", ("--scheme=racio", "--racio-static=1")),
+            ("RaCIO, static Eq. (1) budget", ("--scheme=racio", "--racio-static=1", "--racio-budget=1")),
             ("CEIO + warm buffers, 128 credits", ("--scheme=ceio", "--warm=1", "--ceio-credits=128")),
-            ("CEIO-W, fixed budget of 128", ("--scheme=ceio-w", "--w-static=1", "--w-budget=0.0416667"))]
+            ("RaCIO, fixed budget of 128", ("--scheme=racio", "--racio-static=1", "--racio-budget=0.0416667"))]
 
 
-@experiment("ceio_w_ablation", "CEIO-W ablation")
+@experiment("racio_ablation", "RaCIO ablation")
 def _ablation():
     def runs(quick):
         out = []
@@ -301,7 +301,7 @@ def _ablation():
         return out
 
     def build(res, quick, figdir):
-        t = report.Table("ceio_w_ablation", "CEIO-W ablation",
+        t = report.Table("racio_ablation", "RaCIO ablation",
                          ["Variant", "Overload Gbps", "Dynamic KV Mpps", "Dynamic dead writebacks",
                           "Pressure KV Mpps", "Pressure P99.9 µs"])
         for name, _ in ABLATION:
@@ -317,7 +317,7 @@ def _ablation():
 def _rq3():
     variants = [("baseline", ("--scheme=baseline",)), ("ceio", ("--scheme=ceio",)),
                 ("ceio-timer", ("--scheme=ceio",)), ("ceio-128", ("--scheme=ceio", "--warm=1", "--ceio-credits=128")),
-                ("ceio-w", ("--scheme=ceio-w",))]
+                ("racio", ("--scheme=racio",))]
     report.SCHEME_LABELS["ceio-timer"] = "CEIO (idle timer = slot)"
     report.SCHEME_LABELS["ceio-128"] = "CEIO + warm buffers, 128 credits"
     report.SCHEME_COLORS["ceio-128"] = "#b07cc6"
@@ -367,16 +367,16 @@ _KV8 = ("--testbed=ceio", "--app=kv", "--cores=8", "--rate=64", "--pool=8192", "
 _MIX8 = ("--preset=mixed", "--cpu-flows=8")
 QUOTED = [
     *[(f"Overloaded core, {ms} ms", s, (*_OVER, f"--measure-ms={ms}", f"--scheme={s}"))
-      for ms in (2, 10, 50) for s in ("baseline", "ceio", "toasty", "ceio-w")],
+      for ms in (2, 10, 50) for s in ("baseline", "ceio", "toasty", "racio")],
     *[("Overloaded core, 2 ms", f"ceio, {c} credits", (*_OVER, "--measure-ms=2", "--scheme=ceio", f"--ceio-credits={c}"))
       for c in (768, 128)],
-    *[("Overloaded NAT core, no congestion control", s, (*_NAT, f"--scheme={s}")) for s in ("toasty", "ceio", "ceio-w")],
+    *[("Overloaded NAT core, no congestion control", s, (*_NAT, f"--scheme={s}")) for s in ("toasty", "ceio", "racio")],
     *[(f"8 KV + 100 GB/s, {b} B packets", s, (*_KV8, f"--pkt={b}", f"--scheme={s}"))
-      for b in (512, 1024) for s in ("toasty", "ceio-w")],
-    ("8 KV, no co-runner", "ceio-w, fixed budget of 128",
-     (*_MIX8, "--scheme=ceio-w", "--w-static=1", "--w-budget=0.0416667")),
+      for b in (512, 1024) for s in ("toasty", "racio")],
+    ("8 KV, no co-runner", "racio, fixed budget of 128",
+     (*_MIX8, "--scheme=racio", "--racio-static=1", "--racio-budget=0.0416667")),
     *[(f"8 KV, no co-runner, {kb} KB congestion threshold", s, (*_MIX8, f"--scheme={s}", f"--ceio-cc-kb={kb}"))
-      for kb in (32, 512, 2048) for s in ("ceio", "ceio-w")],
+      for kb in (32, 512, 2048) for s in ("ceio", "racio")],
 ]
 
 
@@ -405,7 +405,7 @@ def _quoted():
 def _seeds():
     cases = {"pressure": ("--preset=mixed", "--cpu-flows=8", "--pressure=100"),
              "dynamic": ("--preset=dynamic", "--phase-ms=2")}
-    schemes = ["shring", "toasty", "ceio", "ceio-w"]
+    schemes = ["shring", "toasty", "ceio", "racio"]
 
     def seeds(quick):
         return [1, 2] if quick else [1, 2, 3, 4, 5]

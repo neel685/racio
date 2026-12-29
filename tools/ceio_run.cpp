@@ -42,13 +42,13 @@ CPU-bypass (RDMA write) flows
   --bypass-msg=BYTES         message size (default 65536)
 Paper scenarios (replace the options above)
   --preset=dynamic|burst|mixed   [CEIO] Fig. 4a/10a, Fig. 4b/10b, Table 4
-  --scheme=NAME              baseline|hostcc|shring|ceio|toasty|ceio-w (with DCTCP)
+  --scheme=NAME              baseline|hostcc|shring|ceio|toasty|racio (with DCTCP)
   --warm=1                   ablation: CEIO with a LIFO pool + eager TX
   --ceio-credits=N           CEIO total credits (default: DDIO bytes / buffer size)
   --shring-ring=N            ShRing shared ring entries (default 4096)
-  --w-budget=F               CEIO-W initial budget as a fraction of Eq. (1) (default 0.5)
-  --w-static=1               CEIO-W with a fixed budget
-  --w-equal=1                CEIO-W with an equal split instead of adaptive allocation
+  --racio-budget=F           RaCIO initial budget as a fraction of Eq. (1) (default 0.5)
+  --racio-static=1           RaCIO with a fixed budget
+  --racio-equal=1            RaCIO with an equal split instead of adaptive allocation
   --phase-ms=MS              phase length for dynamic/burst (default 2)
   --phases=N                 number of phases (default 3 dynamic, 4 burst)
   --cpu-flows=N              CPU-involved flows for mixed (default 4)
@@ -110,10 +110,10 @@ net::TrafficSpec::Pattern pattern_of(const std::string& p) {
   throw std::invalid_argument("unknown pattern '" + p + "'");
 }
 
-void apply_ceio_w_options(Opts& o, exp::Scenario& s) {
-  s.ceio.w_budget_fraction = o.num("w-budget", s.ceio.w_budget_fraction);
-  if (o.num("w-static", 0) != 0) s.ceio.w_adaptive_budget = false;
-  if (o.num("w-equal", 0) != 0) s.ceio.w_adaptive_alloc = false;
+void apply_racio_options(Opts& o, exp::Scenario& s) {
+  s.ceio.racio_budget_fraction = o.num("racio-budget", s.ceio.racio_budget_fraction);
+  if (o.num("racio-static", 0) != 0) s.ceio.racio_adaptive_budget = false;
+  if (o.num("racio-equal", 0) != 0) s.ceio.racio_adaptive_alloc = false;
 }
 
 exp::Scenario build_preset(Opts& o, const std::string& preset) {
@@ -147,7 +147,7 @@ exp::Scenario build_preset(Opts& o, const std::string& preset) {
   s.pressure.gbytes_per_s = o.num("pressure", 0);
   const double credits = o.num("ceio-credits", 0);
   if (credits > 0) s.ceio.total_credits = static_cast<std::int64_t>(credits);
-  apply_ceio_w_options(o, s);
+  apply_racio_options(o, s);
   const double cc_kb = o.num("ceio-cc-kb", -1);
   if (cc_kb >= 0) s.ceio.cc_threshold_bytes = static_cast<std::uint64_t>(cc_kb * 1024);
   return s;
@@ -245,7 +245,7 @@ exp::Scenario build(Opts& o) {
     so.dctcp = s.dctcp.enabled;
     so.warm_pool = o.num("warm", 0) != 0;
     exp::apply_scheme(s, exp::scheme_from_name(scheme), so);
-    apply_ceio_w_options(o, s);
+    apply_racio_options(o, s);
   } else {
     s.name += "/" + policy;
   }

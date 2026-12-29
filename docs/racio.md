@@ -1,6 +1,6 @@
-# CEIO-W
+# RaCIO
 
-CEIO-W keeps everything CEIO does: packets normally go straight into the LLC,
+RaCIO keeps everything CEIO does: packets normally go straight into the LLC,
 packets that don't fit wait in the NIC's own memory, and a flow switches
 between the two paths without its packets getting out of order. What changes
 is what a credit means and who keeps track of it. The idea comes from
@@ -30,7 +30,7 @@ simulator (the numbers are in [results.md](results.md)).
   CEIO returns credits late, once a whole message is done. That works for
   4 MB messages but not for 64 KB ones.
 
-## What CEIO-W does
+## What RaCIO does
 
 ### The ring is the credit pool
 
@@ -107,7 +107,7 @@ cores only move data on the slow path.
 
 ## How it is evaluated
 
-- **Cache footprint.** CEIO and CEIO-W under overload and in the paper's
+- **Cache footprint.** CEIO and RaCIO under overload and in the paper's
   scenarios. We look at how many different buffers are used, the PCIe write
   hit rate, dead writebacks and DRAM write traffic.
 - **Throughput and latency.** The paper's dynamic-flow, burst and mixed-flow
@@ -117,24 +117,24 @@ cores only move data on the slow path.
   out of order.
 - **Flow churn.** 16 to 2048 flows spread over 8 queues, with a new random
   set of 16 active flows every 100 µs or 1 ms.
-- **Ablation.** CEIO with only the LIFO pool added, and CEIO-W with an even
+- **Ablation.** CEIO with only the LIFO pool added, and RaCIO with an even
   split of credits, with a fixed budget, and with a fixed budget equal to
   CEIO's total.
 
 ## Settings
 
-These live in `policy::CeioConfig`, with `variant = kCeioW`:
+These live in `policy::CeioConfig`, with `variant = kRacio`:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `w_k` | 10 | target = this many times the recent packets per batch |
-| `w_headroom` | 5 µs | target is also at least this long of the arrival rate |
-| `w_return_backlog` | 128 | a slow flow returns once its backlog is at most this (or its target) |
-| `w_min_target` | 16 | smallest target a queue can get |
-| `w_bulk_credits` | 64 | cap for RDMA flows |
-| `w_budget_fraction` | 0.5 | starting budget, as a fraction of CEIO's total |
-| `w_alloc_period` | 20 µs | how often targets are recomputed |
-| `w_budget_period` | 100 µs | how often the budget is adjusted |
-| `w_miss_target` | 0.05 | miss rate above which the budget shrinks |
-| `w_adaptive_alloc` | true | turn off to split the budget evenly |
-| `w_adaptive_budget` | true | turn off to keep the budget fixed |
+| `racio_k` | 10 | target = this many times the recent packets per batch |
+| `racio_headroom` | 5 µs | target is also at least this long of the arrival rate |
+| `racio_return_backlog` | 128 | a slow flow returns once its backlog is at most this (or its target) |
+| `racio_min_target` | 16 | smallest target a queue can get |
+| `racio_bulk_credits` | 64 | cap for RDMA flows |
+| `racio_budget_fraction` | 0.5 | starting budget, as a fraction of CEIO's total |
+| `racio_alloc_period` | 20 µs | how often targets are recomputed |
+| `racio_budget_period` | 100 µs | how often the budget is adjusted |
+| `racio_miss_target` | 0.05 | miss rate above which the budget shrinks |
+| `racio_adaptive_alloc` | true | turn off to split the budget evenly |
+| `racio_adaptive_budget` | true | turn off to keep the budget fixed |

@@ -160,8 +160,8 @@ Results run(const Scenario& s) {
     ceio = std::make_unique<policy::CeioController>(sim, nic, s.ceio, infos, total_credits);
     for (auto& c : cores) {
       c->set_extension(ceio.get());
-      if (ceio->warm_variant() && ceio->manages_queue(c->queue()))  // CEIO-W ring-as-credit: post only what credits allow
-        c->set_refill_policy(std::make_unique<policy::CeioWRefill>(*ceio, c->queue()));
+      if (ceio->is_racio() && ceio->manages_queue(c->queue()))  // RaCIO ring-as-credit: post only what credits allow
+        c->set_refill_policy(std::make_unique<policy::RacioRefill>(*ceio, c->queue()));
     }
     ceio->set_congestion_hook([&](net::FlowId id) {
       auto it = flow_index.find(id);
@@ -253,7 +253,7 @@ Results run(const Scenario& s) {
     r.hostcc = hostcc->stats();
   }
   if (ceio) {
-    r.policy = ceio->warm_variant() ? "ceio-w" : "ceio";
+    r.policy = ceio->is_racio() ? "racio" : "ceio";
     r.ceio = ceio->stats();
     r.ceio_total_credits = total_credits;
     r.ceio_credits_conserved = ceio->credits().invariant_ok();
@@ -407,12 +407,12 @@ std::string to_json(const Results& r) {
       .kv("reordered", r.reordered)
       .kv("policy", r.policy);
   latency_json(j, "latency", r.latency);
-  if (r.policy == "ceio" || r.policy == "ceio-w") {
+  if (r.policy == "ceio" || r.policy == "racio") {
     j.open("ceio")
-        .kv("w_budget", r.ceio.w_budget)
-        .kv("w_budget_min", r.ceio.w_budget_min)
-        .kv("w_budget_cuts", r.ceio.w_budget_cuts)
-        .kv("w_max_in_use", r.ceio.w_max_in_use)
+        .kv("racio_budget", r.ceio.racio_budget)
+        .kv("racio_budget_min", r.ceio.racio_budget_min)
+        .kv("racio_budget_cuts", r.ceio.racio_budget_cuts)
+        .kv("racio_max_in_use", r.ceio.racio_max_in_use)
         .kv("max_held", r.ceio.max_held)
         .kv("total_credits", r.ceio_total_credits)
         .kv("fast_packets", r.ceio.fast_packets)

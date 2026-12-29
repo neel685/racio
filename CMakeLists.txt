@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 
 project(ceio_sim
   VERSION 0.1.0
-  DESCRIPTION "Discrete-event simulator for cache-efficient NIC-CPU I/O (CEIO, Toasty, CEIO-W)"
+  DESCRIPTION "Discrete-event simulator for cache-efficient NIC-CPU I/O (CEIO, Toasty, RaCIO)"
   LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)

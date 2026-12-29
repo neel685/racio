@@ -166,7 +166,7 @@ backlog in NIC memory passes some threshold. We limited these notifications
 to one per 50 µs per flow and tried a few thresholds with eight KV flows, where
 the baseline gets 35.9 Mpps with a median latency of 18 µs:
 
-| Threshold | CEIO | CEIO median latency | CEIO-W | CEIO-W median latency |
+| Threshold | CEIO | CEIO median latency | RaCIO | RaCIO median latency |
 |---|---|---|---|---|
 | 32 KB | 25.5 Mpps | 2.6 µs | 32.0 Mpps | 7.0 µs |
 | 512 KB | 31.5 Mpps | 0.5 ms | 41.4 Mpps | 0.4 ms |
@@ -189,14 +189,14 @@ whether ShRing's shared ring keeps the cores of flows that have left. We
 picked values for each (they're in `src/exp/presets.cpp`), and each one
 shifts the absolute numbers.
 
-Three of these points line up with what CEIO-W changes: credits that count
+Three of these points line up with what RaCIO changes: credits that count
 buffers but not cache footprint, no say over which buffers get reused, and a
 congestion trigger that can't be tuned for both throughput and latency. All
-CEIO-W comparisons below are against this simulated CEIO, in the same model.
+RaCIO comparisons below are against this simulated CEIO, in the same model.
 
-## 4. CEIO-W
+## 4. RaCIO
 
-CEIO-W ([ceio-w.md](ceio-w.md)) runs on the same model, workloads and
+RaCIO ([racio.md](racio.md)) runs on the same model, workloads and
 congestion control as everything else, including CEIO's 32 KB trigger.
 
 ### Cache footprint
@@ -208,17 +208,17 @@ control.
 |---|---|---|---|---|---|---|---|
 | 15 Gbps (below capacity) | CEIO | 15.0 Gbps | 0.995 | 0.10 | 56,456 | 1.85 GB/s | 8,192 |
 | 15 Gbps | Toasty | 15.0 | 0.996 | 0.99 | 0 | 0.00 | 71 |
-| 15 Gbps | CEIO-W | 15.0 | 0.996 | 0.99 | 0 | 0.00 | 22 |
+| 15 Gbps | RaCIO | 15.0 | 0.996 | 0.99 | 0 | 0.00 | 22 |
 | 26 Gbps (overloaded) | CEIO | 16.2 | 0.46 | 0.52 | 14,230 | 1.82 | 8,192 |
 | 26 Gbps | Toasty | 17.8 | 0.75 | 0.72 | 4 | 0.94 | 6,046 |
-| 26 Gbps | CEIO-W | 23.9 | 1.00 | 1.00 | 0 | 0.00 | 848 |
+| 26 Gbps | RaCIO | 23.9 | 1.00 | 1.00 | 0 | 0.00 | 848 |
 
 CEIO limits how many packets sit in the cache, but not which buffers they
 land in, so it touches all 8,192 of them. Below capacity, Toasty's LIFO pool
-does as well as CEIO-W: 71 buffers, the same hit rate and no dead
+does as well as RaCIO: 71 buffers, the same hit rate and no dead
 writebacks. Once the core is overloaded, Toasty's ring fills with unread
 packets and nothing stops it from growing, so it touches 6,046 buffers, its PCIe
-write hit rate falls to 0.72 and it delivers 17.8 Gbps. CEIO-W stops posting at
+write hit rate falls to 0.72 and it delivers 17.8 Gbps. RaCIO stops posting at
 its target and sends the excess to on-NIC memory, so it touches 848 buffers and
 delivers 23.9 Gbps (34 % more than Toasty, 47 % more than CEIO). All of its
 packets take the slow path in this run.
@@ -226,24 +226,24 @@ packets take the slow path in this run.
 These runs measure 2 ms, and the gaps depend on that. Goodput in Gbps, with
 P99.9 latency in brackets:
 
-| Run length | Baseline | CEIO | Toasty | CEIO-W |
+| Run length | Baseline | CEIO | Toasty | RaCIO |
 |---|---|---|---|---|
 | 2 ms | 15.9 (1.1 ms) | 16.2 (1.1 ms) | 17.8 (0.9 ms) | 23.9 (0.4 ms) |
 | 10 ms | 16.1 (2.1 ms) | 18.8 (3.1 ms) | 16.5 (2.1 ms) | 24.0 (1.0 ms) |
 | 50 ms | 16.1 (2.1 ms) | 19.4 (13.0 ms) | 16.2 (2.1 ms) | 24.0 (4.0 ms) |
 
-Over 50 ms CEIO-W's lead over CEIO falls to 24 % and its lead over Toasty grows
+Over 50 ms RaCIO's lead over CEIO falls to 24 % and its lead over Toasty grows
 to 48 %. The baseline and Toasty also drop about 36 % of the packets by then.
-CEIO and CEIO-W drop nothing, so with no congestion control their backlog, and
+CEIO and RaCIO drop nothing, so with no congestion control their backlog, and
 their latency, keep growing.
 
 ### Throughput in the paper's scenarios
 
-KV Mpps, with P99.9 latency in µs in brackets where it's useful. CEIO-W
+KV Mpps, with P99.9 latency in µs in brackets where it's useful. RaCIO
 dropped no packet in any of these runs; the CEIO model dropped 1,052 and 369
 packets at the NIC in the mixed 6:2 and 4:4 runs.
 
-| Scenario | Baseline | HostCC | ShRing | Toasty | CEIO | CEIO-W |
+| Scenario | Baseline | HostCC | ShRing | Toasty | CEIO | RaCIO |
 |---|---|---|---|---|---|---|
 | Dynamic flows, by phase | 30.6 / 22.1 / 12.7 | 23.4 / 15.2 / 10.3 | 35.0 / 41.0 / 28.2 | 30.7 / 31.1 / 23.1 | 16.4 / 21.6 / 12.4 (1132) | 30.1 / 21.9 / 16.9 (302) |
 | Bursts, by phase | 32.0 / 35.1 / 34.6 / 35.3 | 23.2 / 21.7 / 35.4 / 22.7 | 35.4 / 34.6 / 38.6 / 34.4 | 30.7 / 38.5 / 37.9 / 38.5 | 16.5 / 25.0 / 29.2 / 20.6 (1166) | 29.8 / 28.4 / 36.2 / 26.2 (659) |
@@ -253,24 +253,24 @@ packets at the NIC in the mixed 6:2 and 4:4 runs.
 | 8 KV flows | 35.9 | 34.7 | 36.5 | 31.5 | 25.5 | 32.0 |
 | 8 KV flows next to a 100 GB/s memory-heavy program | 2.8 (3255) | 5.4 (10) | 12.0 (696) | 18.1 (1124) | 2.8 (11226) | 24.0 (127) |
 
-CEIO-W does better than CEIO in every row but the 2:6 mix. In the dynamic-flow
+RaCIO does better than CEIO in every row but the 2:6 mix. In the dynamic-flow
 scenario it averages 1.38 times CEIO's throughput with about a quarter of its
 tail latency.
 
 The clearest result is the run next to a memory-heavy program. With DRAM
 close to saturated, every DMA write into a cold buffer has to evict a dirty
 line first, and the writeback stalls the PCIe write path. The baseline and
-CEIO both fall from about 36 Mpps to 2.8. CEIO-W keeps reusing a small set of
+CEIO both fall from about 36 Mpps to 2.8. RaCIO keeps reusing a small set of
 buffers that are already in the cache, so it avoids most of those
 writebacks, and it gets 24.0 Mpps. That's 1.3 times Toasty and 2.0 times
 ShRing. Only HostCC has a lower tail latency, and it gets there by slowing
-the senders down to 5.4 Mpps. During this run CEIO-W's budget fell to its
+the senders down to 5.4 Mpps. During this run RaCIO's budget fell to its
 floor of 128 buffers (16 per queue) and stayed there.
 
-Without memory pressure CEIO-W isn't the best scheme. ShRing and Toasty beat
+Without memory pressure RaCIO isn't the best scheme. ShRing and Toasty beat
 it in every dynamic and burst phase, and the baseline and ShRing beat it by
 12 to 14 % in the plain 8-flow run.
-CEIO-W uses CEIO's congestion trigger, which slows senders down more than
+RaCIO uses CEIO's congestion trigger, which slows senders down more than
 necessary, and section 3 showed that changing the threshold moves throughput
 around in ways that are hard to predict.
 
@@ -280,7 +280,7 @@ ShRing's benefit depends on keeping its shared ring small enough to stay in
 the cache, so we swept its size. KV Mpps over the whole run, P99.9 in µs,
 then NIC drops / reordered packets:
 
-| Scenario | ShRing 256 | ShRing 512 | ShRing 1024 | ShRing 2048 | ShRing 4096 | CEIO-W |
+| Scenario | ShRing 256 | ShRing 512 | ShRing 1024 | ShRing 2048 | ShRing 4096 | RaCIO |
 |---|---|---|---|---|---|---|
 | Dynamic flows | 22.4 (57) [2475 / 43238] | 26.0 (58) [1332 / 59486] | 31.3 (61) [453 / 112778] | 34.5 (94) [294 / 135968] | 33.9 (265) [771 / 153559] | 22.9 (302) [0 / 0] |
 | Bursts | 36.5 (1619) [1455 / 78839] | 36.7 (1661) [1348 / 87085] | 37.8 (1720) [1733 / 106608] | 40.1 (1854) [896 / 133616] | 34.7 (2298) [2393 / 153009] | 29.3 (659) [0 / 0] |
@@ -290,39 +290,39 @@ then NIC drops / reordered packets:
 | 8 KV flows | 31.5 (13) | 32.8 (22) | 33.8 (45) | 35.8 (95) | 36.5 (256) | 32.0 (390) |
 | 8 KV flows + 100 GB/s | 24.7 (18) [587 / 64174] | 25.9 (32) [519 / 83853] | 20.0 (363) | 14.3 (440) | 12.0 (696) | 24.0 (127) [0 / 0] |
 
-A ring small enough to stay in the cache (512) beats CEIO-W next to the
+A ring small enough to stay in the cache (512) beats RaCIO next to the
 memory-heavy program, with a much lower tail, but the same size is far
 behind in the mixed runs, and large rings win without pressure but collapse
 with it. No size is best everywhere, and every size drops and reorders
-packets. CEIO-W needs no sizing, stays within 8 % of the best ShRing's
+packets. RaCIO needs no sizing, stays within 8 % of the best ShRing's
 throughput under pressure, and drops and reorders nothing, but its P99.9 there
 is four times higher. The full table, with drops and
 reordering for every cell, is in `generated/tables/shring_sizing.csv`.
 
 ### Which parts matter
 
-Each row adds or removes one part of CEIO-W. Values are KV Mpps unless
+Each row adds or removes one part of RaCIO. Values are KV Mpps unless
 marked otherwise.
 
 | Variant | Overloaded core | Dynamic flows, whole run | Memory pressure |
 |---|---|---|---|
 | CEIO | 16.2 Gbps | 16.6, 455 K dead writebacks | 2.8 |
 | CEIO with warm buffers only | 16.5 | 21.6, 321 K | 13.1 |
-| CEIO-W | 23.9 | 22.9, 22 K | 24.0 (P99.9 127 µs) |
-| CEIO-W with credits split evenly | 22.4 | 23.2, 66 K | 24.2 (P99.9 115 µs) |
-| CEIO-W with a fixed budget of 1536 | 23.9 | 22.8, 17 K | 23.1 (P99.9 236 µs) |
-| CEIO-W with a fixed budget equal to CEIO's total | 23.9 | 22.1, 31 K | 20.6 (P99.9 1367 µs) |
-| CEIO-W with a fixed budget of 128 | 23.9 | 21.6, 5 K | 24.2 (P99.9 116 µs) |
+| RaCIO | 23.9 | 22.9, 22 K | 24.0 (P99.9 127 µs) |
+| RaCIO with credits split evenly | 22.4 | 23.2, 66 K | 24.2 (P99.9 115 µs) |
+| RaCIO with a fixed budget of 1536 | 23.9 | 22.8, 17 K | 23.1 (P99.9 236 µs) |
+| RaCIO with a fixed budget equal to CEIO's total | 23.9 | 22.1, 31 K | 20.6 (P99.9 1367 µs) |
+| RaCIO with a fixed budget of 128 | 23.9 | 21.6, 5 K | 24.2 (P99.9 116 µs) |
 | CEIO with warm buffers and 128 credits | 23.9 | 19.5, 185 K | 24.5 (P99.9 92 µs) |
 
 Warm buffers alone help CEIO only a little with CEIO's credit total, because
 its credits still let the set of buffers grow. The credit count matters as much
-as the pool order, though: CEIO with 128 credits matches CEIO-W on the
+as the pool order, though: CEIO with 128 credits matches RaCIO on the
 overloaded core (23.9 Gbps), and with a LIFO pool it gets 24.5 Mpps under
-memory pressure, slightly more than CEIO-W. The same setting falls to 19.5
+memory pressure, slightly more than RaCIO. The same setting falls to 19.5
 Mpps with 185 K dead writebacks in the dynamic run, and under flow churn it
 sends 80 to 99 % of packets to the slow path from 128 flows up (below): a fixed credit count
-suits one scenario, while CEIO-W's ring sizes itself. Following demand is worth 7 % on
+suits one scenario, while RaCIO's ring sizes itself. Following demand is worth 7 % on
 the overloaded core, where an even split gives one queue the whole budget. The
 self-adjusting budget beats a fixed budget of 1536 under memory pressure by
 4 % and halves the tail latency, but only because it falls to its floor; a
@@ -336,7 +336,7 @@ them is active, sending 60 Gbps of 512-byte packets in total, with no
 congestion control. Each cell is the share of packets that went through the
 slow path, then P99 latency in µs.
 
-| Flows | Slot | Baseline | CEIO (1 s idle timer) | CEIO (idle timer = slot) | CEIO, warm buffers, 128 credits | CEIO-W |
+| Flows | Slot | Baseline | CEIO (1 s idle timer) | CEIO (idle timer = slot) | CEIO, warm buffers, 128 credits | RaCIO |
 |---|---|---|---|---|---|---|
 | 16 | 100 µs | 0 % / 1.4 | 0 % / 1.4 | 0 % / 1.4 | 0 % / 1.4 | 0 % / 1.4 |
 | 128 | 100 µs | 0 % / 1.4 | 0 % / 1.4 | 81 % / 2.6 | 80 % / 3.5 | 0 % / 1.4 |
@@ -352,7 +352,7 @@ length frees credits in time, but flows are reactivated round-robin, 32
 every 100 µs, which can't keep up, and up to 98 % of packets end up on the
 slow path. The CEIO paper reports the same problem.
 
-CEIO-W keeps its credits per receive queue, which is 8 entries here instead
+RaCIO keeps its credits per receive queue, which is 8 entries here instead
 of 2048. It never used the slow path and kept the baseline's latency
 everywhere. Throughput was 60 Gbps for every scheme, since the slow path had
 enough capacity at this load, so churn only showed up as extra latency.
@@ -361,7 +361,7 @@ enough capacity at this load, so churn only showed up as extra latency.
 
 Five seeds, KV Mpps as the mean with the lowest and highest in brackets:
 
-| Run | ShRing | Toasty | CEIO | CEIO-W |
+| Run | ShRing | Toasty | CEIO | RaCIO |
 |---|---|---|---|---|
 | Next to a 100 GB/s memory-heavy program | 13.9 (12.0 to 15.7) | 18.6 (17.8 to 19.4) | 2.8 (2.8 to 2.8) | 24.0 (24.0 to 24.1) |
 | Dynamic flows, whole run | 33.9 (33.9 to 33.9) | 28.2 (28.1 to 28.2) | 17.1 (16.6 to 17.6) | 23.0 (22.7 to 23.6) |
@@ -372,7 +372,7 @@ ranges don't show how sensitive the results are to traffic.
 ### Caveats
 
 - This is one simulated model. Absolute numbers depend on the calibration in
-  spec.md. CEIO-W's gains come mostly from cache and DRAM behaviour that the
+  spec.md. RaCIO's gains come mostly from cache and DRAM behaviour that the
   model represents directly, but it has no private L2 or prefetcher, so its
   throughput numbers should be read with care (spec.md, Sec. 3.5).
 - Flows that share a receive queue share its credits. A burst on one flow can
@@ -380,14 +380,14 @@ ranges don't show how sensitive the results are to traffic.
   queue-mates stay on the fast path.
 - A lossless design cannot keep up with a flow faster than its slow path
   (6.7 Mpps per NIC core here) unless congestion control slows the sender. On
-  an overloaded NAT core without congestion control, CEIO and CEIO-W both
+  an overloaded NAT core without congestion control, CEIO and RaCIO both
   deliver 27.3 Gbps, while Toasty delivers 48.9 Gbps and drops 47 % of the
   packets.
 - While a flow returns to the fast path, the NIC holds its new packets
   on-chip. The largest hold in these runs was 886 packets (about 450 KB, in
   the single-core KV run with 512-byte packets).
-- CEIO-W needs a NIC that can send a packet to its own memory when a receive
+- RaCIO needs a NIC that can send a packet to its own memory when a receive
   queue has no buffer left, instead of dropping it. That hasn't been tested on real
   hardware.
-- CEIO-W uses CEIO's congestion trigger. A trigger designed for CEIO-W could
+- RaCIO uses CEIO's congestion trigger. A trigger designed for RaCIO could
   change the comparisons without memory pressure, in either direction.

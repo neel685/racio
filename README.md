@@ -1,9 +1,10 @@
-# CEIO-W
+# RaCIO
 
 This repo has two things in it. The first is a simulator of the receive path
 of a server, from the NIC through PCIe and the CPU's last-level cache (LLC)
-down to DRAM. The second is CEIO-W, a small extension to CEIO (SIGCOMM 2025)
-that borrows the main idea from Toasty (ASPLOS 2026).
+down to DRAM. The second is RaCIO (Receive-buffer-aware Cache-footprint
+control for I/O), a small extension to CEIO (SIGCOMM 2025) that borrows the
+main idea from Toasty (ASPLOS 2026).
 
 ## Background
 
@@ -24,10 +25,10 @@ memory instead of flooding the cache. Toasty deals with the second. It hands
 out the most recently freed buffer first, because that buffer is probably
 still in the cache.
 
-CEIO-W puts the two together. In CEIO a credit only counts how many packets
+RaCIO puts the two together. In CEIO a credit only counts how many packets
 are in flight, not which buffers they land in. A FIFO buffer pool can still
 cycle through thousands of different buffers, which spreads the traffic over
-far more cache than the credits suggest. In CEIO-W a credit is an actual
+far more cache than the credits suggest. In RaCIO a credit is an actual
 receive buffer, posted or in use, and freed buffers are reused warm, so the
 traffic stays in a much smaller part of the cache.
 
@@ -35,7 +36,7 @@ traffic stays in a much smaller part of the cache.
 
 All numbers come from the simulator, not from hardware.
 
-| | CEIO | Toasty | CEIO-W |
+| | CEIO | Toasty | RaCIO |
 |---|---|---|---|
 | Different buffers used by one KV core below capacity | 8,192 | 71 | 22 |
 | PCIe write hit rate in that run | 0.10 | 0.99 | 0.99 |
@@ -44,7 +45,7 @@ All numbers come from the simulator, not from hardware.
 | 8 KV flows next to a 100 GB/s memory-heavy program | 2.8 Mpps | 18.1 | 24.0 |
 | Packets on the slow path with 2048 flows coming and going | 19 to 98 % | no slow path | 0 % |
 
-CEIO-W dropped and reordered no packets in any of these experiments. The CEIO
+RaCIO dropped and reordered no packets in any of these experiments. The CEIO
 model dropped some in two of the mixed-flow runs, which the real design should
 not.
 
@@ -53,14 +54,14 @@ not.
   <img src="docs/figures/flow_churn.png" width="49%" alt="Slow-path share under flow churn">
 </p>
 
-CEIO-W is not better everywhere. When memory isn't under pressure, ShRing and
+RaCIO is not better everywhere. When memory isn't under pressure, ShRing and
 Toasty beat it in most of the scenarios. Next to the memory-heavy program, a
 ShRing ring sized to fit the cache is 8 % faster with a lower tail latency,
 though it drops and reorders packets, and CEIO with a LIFO pool and a
 hand-picked 128 credits is 2 % faster. The full set of
 results, including those cases, is in [docs/results.md](docs/results.md).
 
-## How CEIO-W works
+## How RaCIO works
 
 It changes four things in CEIO:
 
@@ -84,7 +85,7 @@ It changes four things in CEIO:
 
 Credits are kept per receive queue, not per flow, so the bookkeeping grows
 with the number of cores rather than the number of flows. All of it runs in
-the host driver. [docs/ceio-w.md](docs/ceio-w.md) has the details.
+the host driver. [docs/racio.md](docs/racio.md) has the details.
 
 ## What is in the simulator
 
@@ -114,7 +115,7 @@ flowchart LR
 | `include/ceio/net` | Traffic patterns, the switch port, DCTCP |
 | `include/ceio/nic` | Flow rules, receive queues (normal and RDMA), DMA |
 | `include/ceio/host` | Buffer pools, CPU cores and the driver, application models |
-| `include/ceio/policy` | CEIO, CEIO-W and HostCC |
+| `include/ceio/policy` | CEIO, RaCIO and HostCC |
 | `include/ceio/exp` | Scenarios, the paper setups, the experiment runner |
 | `tools/ceio_run.cpp` | Command-line tool that runs one scenario and prints JSON |
 | `python/ceiosim` | Scripts that run all experiments and draw the figures |
@@ -144,12 +145,12 @@ There are also `dev` (debug) and `asan` (sanitizers) presets, and
 `ceio_run` runs one scenario. Some examples:
 
 ```bash
-# CEIO-W and CEIO on an overloaded key-value core
-build/release/ceio_run --testbed=ceio --app=kv --pkt=512 --rate=26 --pool=8192 --ring=4096 --scheme=ceio-w
+# RaCIO and CEIO on an overloaded key-value core
+build/release/ceio_run --testbed=ceio --app=kv --pkt=512 --rate=26 --pool=8192 --ring=4096 --scheme=racio
 build/release/ceio_run --testbed=ceio --app=kv --pkt=512 --rate=26 --pool=8192 --ring=4096 --scheme=ceio
 
-# The setups from the CEIO paper; --scheme can be baseline, hostcc, shring, toasty, ceio or ceio-w
-build/release/ceio_run --preset=dynamic --scheme=ceio-w
+# The setups from the CEIO paper; --scheme can be baseline, hostcc, shring, toasty, ceio or racio
+build/release/ceio_run --preset=dynamic --scheme=racio
 build/release/ceio_run --preset=mixed --cpu-flows=8 --pressure=100 --scheme=toasty
 build/release/ceio_run --preset=churn --flows=2048 --slot-us=100 --scheme=ceio
 
@@ -158,8 +159,8 @@ build/release/ceio_run --testbed=toasty --app=nat --toasty=full --saturate=0.001
 ```
 
 Run `ceio_run --help` for the full list of options. To switch off parts of
-CEIO-W, use `--w-equal=1` (split credits evenly), `--w-static=1` (keep the
-budget fixed) or `--w-budget=F` (start the budget at fraction F). To give
+RaCIO, use `--racio-equal=1` (split credits evenly), `--racio-static=1` (keep the
+budget fixed) or `--racio-budget=F` (start the budget at fraction F). To give
 plain CEIO a LIFO pool, use `--scheme=ceio --warm=1`.
 
 ## Reproducing the results
@@ -187,8 +188,8 @@ fresh. You can also run a subset:
 The same thing works in Docker:
 
 ```bash
-docker build -t ceio-w .
-docker run --rm -v "$PWD/docs:/ceio-sim/docs" ceio-w
+docker build -t racio .
+docker run --rm -v "$PWD/docs:/ceio-sim/docs" racio
 ```
 
 ## Tests
@@ -196,15 +197,15 @@ docker run --rm -v "$PWD/docs:/ceio-sim/docs" ceio-w
 There are 158 C++ tests and 10 tests for the Python scripts. Besides normal
 unit tests, they check that known effects show up on their own in the model
 (leaky DMA, dead writebacks, drops under bursts), that the claims from the CEIO
-and Toasty papers listed in docs/results.md hold, and that CEIO-W behaves as
+and Toasty papers listed in docs/results.md hold, and that RaCIO behaves as
 described.
 They pass with both GCC and Clang.
 
 ## Documentation
 
-- [docs/ceio-w.md](docs/ceio-w.md) explains the CEIO-W design.
+- [docs/racio.md](docs/racio.md) explains the RaCIO design.
 - [docs/results.md](docs/results.md) goes through the reproduction of Toasty
-  and CEIO and the CEIO-W evaluation.
+  and CEIO and the RaCIO evaluation.
 - [docs/spec.md](docs/spec.md) lists every parameter in the model, where each
   value comes from, and what the model leaves out.
 
@@ -217,7 +218,7 @@ They pass with both GCC and Clang.
 - CEIO's own mechanisms behave as the paper describes, but its headline
   speedups over the baseline don't show up in this model.
   [docs/results.md](docs/results.md) discusses why.
-- CEIO-W assumes the NIC can send a packet to its own memory when a receive
+- RaCIO assumes the NIC can send a packet to its own memory when a receive
   queue has no buffer left, instead of dropping it. That hasn't been tried on real
   hardware.
 

@@ -13,7 +13,7 @@ enum class Scheme {
   kShRing,    ///< one shared receive ring below LLC capacity ([CEIO] [61])
   kCeio,      ///< credits + elastic on-NIC buffering ([CEIO])
   kToasty,    ///< LIFO pool + adaptive refill + eager TX ([Toasty])
-  kCeioW,     ///< CEIO-W (docs/ceio-w.md): warm, footprint-aware, ring-as-credit
+  kRacio,     ///< RaCIO (docs/racio.md): warm, footprint-aware, ring-as-credit
 };
 
 std::string scheme_name(Scheme s);

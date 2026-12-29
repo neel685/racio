@@ -66,9 +66,9 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(args_with(("--x=1",), cpu_flows=4), ("--x=1", "--cpu-flows=4"))
 
     def test_pick_by_labels(self):
-        a, b = Run.of("--a", s="ceio", n=2), Run.of("--b", s="ceio-w", n=2)
+        a, b = Run.of("--a", s="ceio", n=2), Run.of("--b", s="racio", n=2)
         res = {a: {"v": 1}, b: {"v": 2}}
-        self.assertEqual(pick(res, s="ceio-w", n=2)["v"], 2)
+        self.assertEqual(pick(res, s="racio", n=2)["v"], 2)
         with self.assertRaises(KeyError):
             pick(res, s="toasty")
 
@@ -93,7 +93,7 @@ class HelpersTest(unittest.TestCase):
 
     def test_catalogue_is_complete(self):
         for name in ("toasty_saturation", "toasty_microburst", "ceio_dynamic", "ceio_burst", "ceio_mixed",
-                     "memory_pressure", "footprint", "ceio_w_ablation", "flow_churn", "seeds"):
+                     "memory_pressure", "footprint", "racio_ablation", "flow_churn", "seeds"):
             self.assertIn(name, CATALOGUE)
             self.assertTrue(CATALOGUE[name].runs(True))
 

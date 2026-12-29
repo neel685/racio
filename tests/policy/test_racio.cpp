@@ -1,4 +1,4 @@
-// CEIO-W (docs/ceio-w.md): correctness invariants and the research claims,
+// RaCIO (docs/racio.md): correctness invariants and the research claims,
 // each checked against CEIO under the same model.
 
 #include <gtest/gtest.h>
@@ -51,10 +51,10 @@ Scenario pressured(Scheme scheme) {
 
 }  // namespace
 
-TEST(CeioW, BelowCapacityReusesAHandfulOfWarmBuffers) {
+TEST(Racio, BelowCapacityReusesAHandfulOfWarmBuffers) {
   // Cache footprint: same throughput as CEIO, but the address footprint collapses and with it
   // the write-allocate misses and wasted writebacks CEIO's credits do not bound.
-  const Results ceio = run(kv(15, Scheme::kCeio)), w = run(kv(15, Scheme::kCeioW));
+  const Results ceio = run(kv(15, Scheme::kCeio)), w = run(kv(15, Scheme::kRacio));
   EXPECT_NEAR(w.goodput_gbps, ceio.goodput_gbps, 0.1);
   EXPECT_EQ(ceio.queues[0].distinct_buffers_used, 8192u);
   EXPECT_LT(w.queues[0].distinct_buffers_used, 64u);
@@ -64,51 +64,51 @@ TEST(CeioW, BelowCapacityReusesAHandfulOfWarmBuffers) {
   EXPECT_EQ(w.reordered + w.drops_nic, 0u);
 }
 
-TEST(CeioW, OverloadKeepsFootprintBoundedAndOutperformsCeio) {
-  const Results ceio = run(kv(26, Scheme::kCeio)), w = run(kv(26, Scheme::kCeioW));
+TEST(Racio, OverloadKeepsFootprintBoundedAndOutperformsCeio) {
+  const Results ceio = run(kv(26, Scheme::kCeio)), w = run(kv(26, Scheme::kRacio));
   EXPECT_GT(w.goodput_gbps, 1.3 * ceio.goodput_gbps);
   EXPECT_GT(w.queues[0].llc_read_hit_rate, 0.95);
   EXPECT_GT(w.io_write_hit_rate, 0.9);
   EXPECT_LT(w.queues[0].distinct_buffers_used, 2048u);
-  EXPECT_LE(w.ceio.w_max_in_use, w.ceio_total_credits);  // footprint never exceeds Eq. (1)
+  EXPECT_LE(w.ceio.racio_max_in_use, w.ceio_total_credits);  // footprint never exceeds Eq. (1)
   EXPECT_LT(w.latency.p999_us, ceio.latency.p999_us);
   EXPECT_EQ(w.reordered, 0u);  // ring-empty switches keep arrival order
   EXPECT_EQ(w.drops_nic, 0u);  // still elastic: nothing dropped
 }
 
-TEST(CeioW, AdaptiveAllocationBeatsEqualSplitUnderOverload) {
+TEST(Racio, AdaptiveAllocationBeatsEqualSplitUnderOverload) {
   // Ablation: an equal split hands the single flow the whole budget, so its
   // ring (and footprint) grows far beyond what its consumption needs.
-  Scenario equal = kv(26, Scheme::kCeioW);
-  equal.ceio.w_adaptive_alloc = false;
-  const Results a = run(kv(26, Scheme::kCeioW)), e = run(equal);
+  Scenario equal = kv(26, Scheme::kRacio);
+  equal.ceio.racio_adaptive_alloc = false;
+  const Results a = run(kv(26, Scheme::kRacio)), e = run(equal);
   EXPECT_GT(a.goodput_gbps, 1.05 * e.goodput_gbps);
   EXPECT_LT(a.queues[0].distinct_buffers_used, e.queues[0].distinct_buffers_used);
 }
 
-TEST(CeioW, SurvivesMemoryPressureThatCollapsesCeio) {
+TEST(Racio, SurvivesMemoryPressureThatCollapsesCeio) {
   // Throughput: with DRAM near saturation, every cold-buffer DMA forces a writeback that
   // stalls the IIO. Warm, footprint-bounded buffers avoid it; the adaptive budget
   // (adaptive budget) shrinks the footprint as the host's miss counters rise.
   const Results ceio = run(pressured(Scheme::kCeio));
   const Results toasty = run(pressured(Scheme::kToasty));
-  const Results w = run(pressured(Scheme::kCeioW));
-  Scenario fixed = pressured(Scheme::kCeioW);
-  fixed.ceio.w_adaptive_budget = false;
+  const Results w = run(pressured(Scheme::kRacio));
+  Scenario fixed = pressured(Scheme::kRacio);
+  fixed.ceio.racio_adaptive_budget = false;
   const Results st = run(fixed);
   EXPECT_GT(w.mpps, 3 * ceio.mpps);
   EXPECT_GT(w.mpps, toasty.mpps);
-  EXPECT_GT(w.ceio.w_budget_cuts, 0u);
-  EXPECT_LT(w.ceio.w_budget_min, w.ceio_total_credits / 2);
+  EXPECT_GT(w.ceio.racio_budget_cuts, 0u);
+  EXPECT_LT(w.ceio.racio_budget_min, w.ceio_total_credits / 2);
   EXPECT_GT(w.mpps, st.mpps);                        // the adaptive budget helps...
   EXPECT_LT(w.latency.p999_us, st.latency.p999_us);  // ...and cuts the tail
   EXPECT_EQ(w.drops_nic + w.reordered, 0u);
 }
 
-TEST(CeioW, BulkFlowsAreCappedAndKeepTheirThroughput) {
+TEST(Racio, BulkFlowsAreCappedAndKeepTheirThroughput) {
   // Adaptive allocation: RDMA flows (identified by transport type) get a small fixed cap and use the
   // slow path beyond it, without losing throughput.
-  Scenario s = ceio_mixed_flows(Scheme::kCeioW, 2);
+  Scenario s = ceio_mixed_flows(Scheme::kRacio, 2);
   s.warmup = kMillisecond;
   s.measure = 5 * kMillisecond;
   const Results r = run(s);
@@ -125,10 +125,10 @@ TEST(CeioW, BulkFlowsAreCappedAndKeepTheirThroughput) {
   EXPECT_EQ(r.drops_nic, 0u);
 }
 
-TEST(CeioW, FlowsSharingAQueueShareItsCreditsAndStayInOrder) {
+TEST(Racio, FlowsSharingAQueueShareItsCreditsAndStayInOrder) {
   // Credits live per receive queue (O(queues) state): several flows on one ring
   // share its credit pool, and each keeps its own arrival order across switches.
-  Scenario s = kv(26, Scheme::kCeioW);
+  Scenario s = kv(26, Scheme::kRacio);
   for (net::FlowId id = 2; id <= 4; ++id) {
     FlowSetup f = s.flows[0];
     f.spec.id = id;
@@ -143,11 +143,11 @@ TEST(CeioW, FlowsSharingAQueueShareItsCreditsAndStayInOrder) {
   for (const auto& f : r.flows) EXPECT_GT(f.goodput_gbps, 4.0) << "flow " << f.id;
 }
 
-TEST(CeioW, FlowFasterThanTheSlowPathStaysOnTheFastPath) {
+TEST(Racio, FlowFasterThanTheSlowPathStaysOnTheFastPath) {
   // A flow faster than one NIC core can drain (150 ns/packet = 6.7 Mpps) must not be
   // pushed to the slow path while its core keeps up: at 80 Gbps of 512 B echo traffic
-  // (19.5 Mpps) the baseline delivers everything, and so must CEIO-W.
-  const Results base = run(echo(80, Scheme::kBaseline)), w = run(echo(80, Scheme::kCeioW));
+  // (19.5 Mpps) the baseline delivers everything, and so must RaCIO.
+  const Results base = run(echo(80, Scheme::kBaseline)), w = run(echo(80, Scheme::kRacio));
   EXPECT_GT(base.goodput_gbps, 79.0);
   EXPECT_GT(w.goodput_gbps, 0.98 * base.goodput_gbps);
   EXPECT_LT(w.ceio.slow_packets, w.sent_packets / 100);
@@ -156,7 +156,7 @@ TEST(CeioW, FlowFasterThanTheSlowPathStaysOnTheFastPath) {
 
 /// One echo queue shared by a steady flow and a flow sending 4096-packet line-rate bursts.
 Scenario burst_on_shared_queue(double steady_gbps, bool dctcp) {
-  Scenario s = echo(steady_gbps, Scheme::kCeioW);
+  Scenario s = echo(steady_gbps, Scheme::kRacio);
   s.dctcp.enabled = dctcp;
   s.measure = 4 * kMillisecond;
   FlowSetup b = s.flows[0];
@@ -168,7 +168,7 @@ Scenario burst_on_shared_queue(double steady_gbps, bool dctcp) {
   return s;
 }
 
-TEST(CeioW, FastFlowReturnsToTheFastPathAfterBurstsOnItsQueue) {
+TEST(Racio, FastFlowReturnsToTheFastPathAfterBurstsOnItsQueue) {
   // A burst on the shared ring pushes a 50 Gbps flow (12.2 Mpps, above the slow path's
   // 6.7 Mpps) to the slow path. With congestion control its sender backs off until the
   // backlog drains, and the flow returns, in order and without loss.
@@ -182,7 +182,7 @@ TEST(CeioW, FastFlowReturnsToTheFastPathAfterBurstsOnItsQueue) {
   EXPECT_EQ(r.reordered + r.drops_nic, 0u);
 }
 
-TEST(CeioW, ABurstingFlowDoesNotPushItsQueueMatesToTheSlowPath) {
+TEST(Racio, ABurstingFlowDoesNotPushItsQueueMatesToTheSlowPath) {
   // Only the flow whose packet would be dropped moves to the slow path; light flows that
   // share its queue keep their place and stay on the fast path.
   Scenario s = burst_on_shared_queue(2, false);
@@ -200,11 +200,11 @@ TEST(CeioW, ABurstingFlowDoesNotPushItsQueueMatesToTheSlowPath) {
   EXPECT_EQ(r.reordered + r.drops_nic, 0u);
 }
 
-TEST(CeioW, FlowChurnDoesNotPushFlowsToTheSlowPath) {
+TEST(Racio, FlowChurnDoesNotPushFlowsToTheSlowPath) {
   // Flow churn ([CEIO] Fig. 12): hundreds of flows, a new random set of 16 active every
   // 100 us. CEIO's per-flow credits either sit with idle flows (1 s timer) or wait
   // for round-robin re-activation (timer = slot), so traffic moves to the slow
-  // path; CEIO-W's per-queue credits do not depend on which flows are active.
+  // path; RaCIO's per-queue credits do not depend on which flows are active.
   ChurnWorkload w;
   w.n_flows = 512;
   w.duration = 2 * kMillisecond;
@@ -212,7 +212,7 @@ TEST(CeioW, FlowChurnDoesNotPushFlowsToTheSlowPath) {
   Scenario ceio_tuned = ceio_flow_churn(Scheme::kCeio, w);
   ceio_tuned.ceio.idle_timeout = w.slot;
   const Results paper = run(ceio_paper), tuned = run(ceio_tuned);
-  const Results cw = run(ceio_flow_churn(Scheme::kCeioW, w));
+  const Results cw = run(ceio_flow_churn(Scheme::kRacio, w));
   EXPECT_GT(tuned.ceio.slow_packets, tuned.sent_packets / 2);  // RR re-activation lags
   EXPECT_GT(tuned.ceio.deactivations, 100u);
   EXPECT_EQ(cw.ceio.slow_packets, 0u);

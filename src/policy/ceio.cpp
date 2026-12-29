@@ -12,38 +12,38 @@ CeioController::CeioController(Simulator& sim, nic::Nic& nic, const CeioConfig& 
       cfg_(cfg),
       cm_(total_credits, cfg.literal_split),
       nic_core_free_(cfg.nic_cores, 0),
-      budget_(static_cast<std::int64_t>(cfg.w_budget_fraction * static_cast<double>(total_credits))),
+      budget_(static_cast<std::int64_t>(cfg.racio_budget_fraction * static_cast<double>(total_credits))),
       budget_max_(total_credits) {
   for (const auto& info : flows) {
     if (flows_.count(info.id)) throw std::invalid_argument("CeioController: duplicate flow");
     flows_[info.id].info = info;
     by_queue_[info.queue].push_back(info.id);
   }
-  if (warm_variant()) {
+  if (is_racio()) {
     for (const auto& [q, ids] : by_queue_)
       for (net::FlowId id : ids)
         if (!flows_.at(id).info.rdma) qcred_[q];  // credit state per queue, O(queues)
-    w_recompute_targets();  // initial equal split, before the drivers' first refill
+    racio_recompute_targets();  // initial equal split, before the drivers' first refill
   }
 }
 
 bool CeioController::active(net::FlowId id) const {
-  return warm_variant() ? flows_.at(id).established : cm_.active(id);
+  return is_racio() ? flows_.at(id).established : cm_.active(id);
 }
 
 std::int64_t CeioController::upgrade_room(const Flow& f) const {
-  // CEIO: credits; CEIO-W: buffers already posted in the flow's ring.
-  return warm_variant() ? static_cast<std::int64_t>(nic_.queue(f.info.queue).posted()) : cm_.credits(f.info.id);
+  // CEIO: credits; RaCIO: buffers already posted in the flow's ring.
+  return is_racio() ? static_cast<std::int64_t>(nic_.queue(f.info.queue).posted()) : cm_.credits(f.info.id);
 }
 
 bool CeioController::can_upgrade(const Flow& f) const {
   const auto backlog = static_cast<std::int64_t>(f.nic_mem.size());
-  if (!warm_variant()) return cm_.credits(f.info.id) >= backlog;  // CEIO: credits for all of it
-  // CEIO-W: the backlog must fit in the queue's ring target, not in the buffers posted
+  if (!is_racio()) return cm_.credits(f.info.id) >= backlog;  // CEIO: credits for all of it
+  // RaCIO: the backlog must fit in the queue's ring target, not in the buffers posted
   // right now. Requiring posted buffers for all of it traps any flow that arrives
   // faster than its NIC core drains (the backlog then outgrows the ring); the NIC
   // instead pushes the backlog as buffers are posted, keeping it ahead of newer packets.
-  return backlog <= std::max({upgrade_room(f), target(f.info.queue), cfg_.w_return_backlog});
+  return backlog <= std::max({upgrade_room(f), target(f.info.queue), cfg_.racio_return_backlog});
 }
 
 std::int64_t CeioController::allowance(nic::QueueId q) const {
@@ -66,7 +66,7 @@ void CeioController::note_footprint() {
   std::int64_t total = 0;
   for (const auto& [q, c] : qcred_) total += c.in_use;
   for (const auto& [id, f] : flows_) total += f.in_use;
-  stats_.w_max_in_use = std::max(stats_.w_max_in_use, total);
+  stats_.racio_max_in_use = std::max(stats_.racio_max_in_use, total);
 }
 
 void CeioController::divert_to_slow(Flow& f, net::Packet p) {
@@ -78,21 +78,21 @@ void CeioController::divert_to_slow(Flow& f, net::Packet p) {
   ++f.slow_total;
 }
 
-void CeioController::w_recompute_targets() {
+void CeioController::racio_recompute_targets() {
   // Adaptive allocation: demands from recent consumption, water-filled under the budget.
   for (auto& [id, f] : flows_)
-    if (f.info.rdma) f.target = cfg_.w_bulk_credits;
+    if (f.info.rdma) f.target = cfg_.racio_bulk_credits;
   std::vector<QueueCredits*> cpu;
   for (auto& [q, c] : qcred_) cpu.push_back(&c);
   if (cpu.empty()) return;
   const auto n = static_cast<std::int64_t>(cpu.size());
-  if (!cfg_.w_adaptive_alloc) {
-    for (QueueCredits* f : cpu) f->target = std::max(cfg_.w_min_target, budget_ / n);
+  if (!cfg_.racio_adaptive_alloc) {
+    for (QueueCredits* f : cpu) f->target = std::max(cfg_.racio_min_target, budget_ / n);
     return;
   }
   std::vector<double> demand;
   double total = 0;
-  const double periods = static_cast<double>(cfg_.w_headroom) / static_cast<double>(cfg_.w_alloc_period);
+  const double periods = static_cast<double>(cfg_.racio_headroom) / static_cast<double>(cfg_.racio_alloc_period);
   std::map<nic::QueueId, std::size_t> held;  // held on-chip by a return in progress
   for (const auto& [id, f] : flows_)
     if (!f.info.rdma) held[f.info.queue] += f.held.size() + f.upgrading;
@@ -100,7 +100,7 @@ void CeioController::w_recompute_targets() {
     const QueueCredits* f = &c;
     // The packets a return is about to release (its backlog and held packets) need
     // buffers on top of the headroom for new arrivals, or the flow falls straight back.
-    const double d = std::max({static_cast<double>(cfg_.w_min_target), cfg_.w_k * f->batch_ewma,
+    const double d = std::max({static_cast<double>(cfg_.racio_min_target), cfg_.racio_k * f->batch_ewma,
                                f->arrival_ewma * periods}) +
                      static_cast<double>(held[q]);
     demand.push_back(d);
@@ -108,20 +108,20 @@ void CeioController::w_recompute_targets() {
   }
   const double scale = total > static_cast<double>(budget_) ? static_cast<double>(budget_) / total : 1.0;
   for (std::size_t i = 0; i < cpu.size(); ++i)
-    cpu[i]->target = std::max(cfg_.w_min_target, static_cast<std::int64_t>(demand[i] * scale));
+    cpu[i]->target = std::max(cfg_.racio_min_target, static_cast<std::int64_t>(demand[i] * scale));
 }
 
-void CeioController::w_alloc_loop() {
+void CeioController::racio_alloc_loop() {
   for (auto& [q, c] : qcred_) {
     const auto a = static_cast<double>(c.arrivals);
     c.arrival_ewma = c.arrival_ewma == 0 ? a : 0.8 * c.arrival_ewma + 0.2 * a;  // the first period seeds it
     c.arrivals = 0;
   }
-  w_recompute_targets();
-  sim_.schedule_in(cfg_.w_alloc_period, [this] { w_alloc_loop(); });
+  racio_recompute_targets();
+  sim_.schedule_in(cfg_.racio_alloc_period, [this] { racio_alloc_loop(); });
 }
 
-void CeioController::w_budget_loop() {
+void CeioController::racio_budget_loop() {
   // Adaptive budget: the host's own PMU-style LLC load counters estimate whether the
   // footprint fits; a slow AIMD loop on the budget (capacity, not I/O rate).
   std::uint64_t hits = 0, misses = 0;
@@ -138,19 +138,19 @@ void CeioController::w_budget_loop() {
   seen_misses_ = misses;
   if (dh + dm >= 100) {
     const auto n_cpu = static_cast<std::int64_t>(qcred_.size());
-    const std::int64_t floor = cfg_.w_min_target * std::max<std::int64_t>(n_cpu, 1);
+    const std::int64_t floor = cfg_.racio_min_target * std::max<std::int64_t>(n_cpu, 1);
     const double miss = static_cast<double>(dm) / static_cast<double>(dh + dm);
-    if (miss > cfg_.w_miss_target) {
+    if (miss > cfg_.racio_miss_target) {
       budget_ = std::max(floor, static_cast<std::int64_t>(0.8 * static_cast<double>(budget_)));
-      ++stats_.w_budget_cuts;
+      ++stats_.racio_budget_cuts;
     } else {
       budget_ = std::min(budget_max_, budget_ + budget_max_ / 20);
     }
-    w_recompute_targets();
+    racio_recompute_targets();
   }
-  stats_.w_budget = budget_;
-  stats_.w_budget_min = stats_.w_budget_min == 0 ? budget_ : std::min(stats_.w_budget_min, budget_);
-  sim_.schedule_in(cfg_.w_budget_period, [this] { w_budget_loop(); });
+  stats_.racio_budget = budget_;
+  stats_.racio_budget_min = stats_.racio_budget_min == 0 ? budget_ : std::min(stats_.racio_budget_min, budget_);
+  sim_.schedule_in(cfg_.racio_budget_period, [this] { racio_budget_loop(); });
 }
 
 void CeioController::start() {
@@ -164,10 +164,10 @@ void CeioController::start() {
   for (auto& [t, ids] : by_start)
     sim_.schedule_at(std::max(t, sim_.now()), [this, group = ids] { establish(group); });
   sim_.schedule_in(0, [this] { control_loop(); });
-  if (warm_variant()) {
-    stats_.w_budget = stats_.w_budget_min = budget_;
-    sim_.schedule_in(cfg_.w_alloc_period, [this] { w_alloc_loop(); });
-    if (cfg_.w_adaptive_budget) sim_.schedule_in(cfg_.w_budget_period, [this] { w_budget_loop(); });
+  if (is_racio()) {
+    stats_.racio_budget = stats_.racio_budget_min = budget_;
+    sim_.schedule_in(cfg_.racio_alloc_period, [this] { racio_alloc_loop(); });
+    if (cfg_.racio_adaptive_budget) sim_.schedule_in(cfg_.racio_budget_period, [this] { racio_budget_loop(); });
   } else {
     sim_.schedule_in(cfg_.reactivate_period, [this] { reactivation_tick(); });
   }
@@ -175,7 +175,7 @@ void CeioController::start() {
 
 void CeioController::reset_stats() {
   stats_ = {};
-  stats_.w_budget = stats_.w_budget_min = warm_variant() ? budget_ : 0;
+  stats_.racio_budget = stats_.racio_budget_min = is_racio() ? budget_ : 0;
   stats_.nic_mem_max_bytes = static_cast<double>(nic_mem_used_);
   for (auto& [id, f] : flows_) f.slow_total = 0;
 }
@@ -196,7 +196,7 @@ void CeioController::set_mode(Flow& f, Mode m) {
 void CeioController::update_mode(Flow& f) {
   const net::FlowId id = f.info.id;
   if (!active(id) || f.paused) return;
-  if (warm_variant()) {
+  if (is_racio()) {
     if (f.info.rdma) {
       if (f.mode == Mode::kFast && f.in_use >= f.target) set_mode(f, Mode::kSlow);
       else if (f.mode == Mode::kSlow && f.nic_mem.empty() && f.draining == 0 && f.in_use < f.target)
@@ -210,7 +210,7 @@ void CeioController::update_mode(Flow& f) {
     // the backlog runs far past the window, so the hold stays bounded.
     const auto backlog = static_cast<std::int64_t>(f.nic_mem.size());
     if (can_upgrade(f)) f.returning = true;
-    else if (backlog > 2 * std::max(cfg_.w_return_backlog, target(f.info.queue))) f.returning = false;
+    else if (backlog > 2 * std::max(cfg_.racio_return_backlog, target(f.info.queue))) f.returning = false;
     if (f.draining > 0) return;
     if (f.nic_mem.empty()) {
       f.returning = false;
@@ -248,7 +248,7 @@ void CeioController::start_upgrade(Flow& f) {
     f.nic_mem.pop_front();
     release_nic_mem(f, p);
     p.slow = false;  // lands in the fast ring and holds a credit until processed
-    if (!warm_variant()) cm_.consume(id, 1);  // CEIO-W: the posted buffer already holds it
+    if (!is_racio()) cm_.consume(id, 1);  // RaCIO: the posted buffer already holds it
     ++f.upgrading;
     ++stats_.upgraded_packets;
     sim_.schedule_at(nic_mem_read(id, p.bytes), [this, p, id] {
@@ -265,7 +265,7 @@ void CeioController::finish_upgrade(Flow& f) {
   const net::FlowId id = f.info.id;
   f.paused = false;
   stats_.max_held = std::max<std::uint64_t>(stats_.max_held, f.held.size());
-  if (warm_variant()) {  // held packets take posted buffers, waiting in order if needed
+  if (is_racio()) {  // held packets take posted buffers, waiting in order if needed
     for (net::Packet& p : f.held) {
       ++stats_.fast_packets;
       nic_.deliver_to_host(p, f.info.queue);
@@ -274,7 +274,7 @@ void CeioController::finish_upgrade(Flow& f) {
     set_mode(f, Mode::kFast);
     // Held packets count toward the target only while the return is in progress (the
     // periodic recompute sees them); recomputing here, after the release, drops them.
-    w_recompute_targets();
+    racio_recompute_targets();
     return;
   }
   while (!f.held.empty() && cm_.credits(id) > 0) {
@@ -300,7 +300,7 @@ void CeioController::finish_upgrade(Flow& f) {
 }
 
 void CeioController::establish(const std::vector<net::FlowId>& ids) {
-  if (!warm_variant()) cm_.add_flows(ids);
+  if (!is_racio()) cm_.add_flows(ids);
   for (net::FlowId id : ids) {
     Flow& f = flows_.at(id);
     f.established = true;
@@ -324,12 +324,12 @@ void CeioController::on_steer(const net::Packet& p, nic::SteeringRule& rule) {
   if (it == flows_.end()) return;
   Flow& f = it->second;
   f.last_arrival = sim_.now();
-  if (warm_variant() && !f.info.rdma) {
+  if (is_racio() && !f.info.rdma) {
     auto qc = qcred_.find(f.info.queue);
     if (qc != qcred_.end()) ++qc->second.arrivals;
   }
   if (!active(p.flow)) {
-    if (!warm_variant() && f.established && !f.waiting_reactivation) {
+    if (!is_racio() && f.established && !f.waiting_reactivation) {
       f.waiting_reactivation = true;
       reactivate_.push_back(p.flow);
     }
@@ -341,7 +341,7 @@ void CeioController::on_steer(const net::Packet& p, nic::SteeringRule& rule) {
     return;
   }
   if (f.mode == Mode::kSlow) return;
-  if (warm_variant()) {
+  if (is_racio()) {
     if (f.info.rdma) {
       if (f.in_use >= f.target) return set_mode(f, Mode::kSlow);
       ++f.in_use;
@@ -414,7 +414,7 @@ void CeioController::on_slow_path(net::Packet p, nic::QueueId) {
 void CeioController::control_loop() {
   for (auto& [id, f] : flows_) {
     if (!f.established) continue;
-    if (warm_variant()) {
+    if (is_racio()) {
       update_mode(f);
       continue;
     }
@@ -515,7 +515,7 @@ std::uint32_t CeioController::pending_slow(nic::QueueId q) const {
 
 host::RxExtension::PollAction CeioController::on_poll(host::CpuCore& core, std::size_t fast_ready) {
   const nic::QueueId q = core.queue();
-  if (warm_variant() && core.pool() &&
+  if (is_racio() && core.pool() &&
       std::find(cpu_cores_.begin(), cpu_cores_.end(), &core) == cpu_cores_.end())
     cpu_cores_.push_back(&core);
   if (!core.pool()) return PollAction::kNone;  // RDMA queues are drained by NIC cores
@@ -586,7 +586,7 @@ void CeioController::drain_descriptor(nic::QueueId q, std::vector<std::uint64_t>
 void CeioController::on_processed(host::CpuCore&, const nic::RxCompletion& c) {
   auto it = flows_.find(c.pkt.flow);
   if (it == flows_.end()) return;
-  if (warm_variant()) {
+  if (is_racio()) {
     Flow& f = it->second;
     if (f.info.rdma) {
       f.in_use -= c.fast_pkts;  // host-side credits: released as soon as the data is done
@@ -604,7 +604,7 @@ void CeioController::on_processed(host::CpuCore&, const nic::RxCompletion& c) {
 void CeioController::on_batch_end(host::CpuCore& core) {
   auto it = by_queue_.find(core.queue());
   if (it == by_queue_.end()) return;
-  if (warm_variant()) {
+  if (is_racio()) {
     auto qc = qcred_.find(core.queue());
     if (qc != qcred_.end()) {
       qc->second.batch_ewma = 0.8 * qc->second.batch_ewma + 0.2 * static_cast<double>(qc->second.batch_count);

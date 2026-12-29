@@ -14,14 +14,14 @@ std::string scheme_name(Scheme s) {
     case Scheme::kShRing: return "shring";
     case Scheme::kCeio: return "ceio";
     case Scheme::kToasty: return "toasty";
-    case Scheme::kCeioW: return "ceio-w";
+    case Scheme::kRacio: return "racio";
   }
   return "?";
 }
 
 Scheme scheme_from_name(const std::string& n) {
   for (Scheme s : {Scheme::kBaseline, Scheme::kHostCc, Scheme::kShRing, Scheme::kCeio, Scheme::kToasty,
-                   Scheme::kCeioW})
+                   Scheme::kRacio})
     if (scheme_name(s) == n) return s;
   throw std::invalid_argument("unknown scheme '" + n + "'");
 }
@@ -52,11 +52,11 @@ void apply_scheme(Scenario& s, Scheme scheme, const SchemeOptions& opt) {
             q.core.tx_eager = true;
           }
       return;
-    case Scheme::kCeioW:
+    case Scheme::kRacio:
       s.policy = IoPolicy::kCeio;
-      s.ceio.variant = policy::CeioConfig::Variant::kCeioW;
+      s.ceio.variant = policy::CeioConfig::Variant::kRacio;
       for (auto& q : s.queues)
-        if (q.kind == nic::QueueKind::kDescriptor) {  // CEIO-W warm buffers
+        if (q.kind == nic::QueueKind::kDescriptor) {  // RaCIO warm buffers
           q.order = host::PoolOrder::kLifo;
           q.core.tx_eager = true;
         }

@@ -1,5 +1,5 @@
 // End-to-end tests: whole-host scenarios, invariants, and the emergent
-// behaviours that later phases (CEIO, Toasty, CEIO-W) are measured against.
+// behaviours that later phases (CEIO, Toasty, RaCIO) are measured against.
 
 #include "ceio/exp/experiment.hpp"
 

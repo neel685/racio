@@ -155,7 +155,7 @@ TEST(Ceio, EquationOneOverestimatesCapacityForSmallPackets) {
   // Finding (docs/spec.md Sec. 5.4): C_total = DDIO bytes / buffer size assumes buffers
   // pack the LLC perfectly. With 512 B packets in 2 KB buffers, Intel set indexing
   // puts every packet on a quarter of the sets, so 3072 credits overfill the DDIO
-  // ways and fewer credits do better. Motivates footprint-aware credits (CEIO-W).
+  // ways and fewer credits do better. Motivates footprint-aware credits (RaCIO).
   Scenario eq1 = kv(26, IoPolicy::kCeio, 4096), quarter = kv(26, IoPolicy::kCeio, 4096);
   quarter.ceio.total_credits = 768;
   const Results a = run(eq1), b = run(quarter);

@@ -19,12 +19,12 @@ namespace ceio::policy {
 struct CeioConfig {
   enum class Variant {
     kCeio,   ///< the published design
-    kCeioW,  ///< CEIO-W (docs/ceio-w.md): ring-as-credit, adaptive allocation and budget
+    kRacio,  ///< RaCIO (docs/racio.md): ring-as-credit, adaptive allocation and budget
   };
   Variant variant = Variant::kCeio;
 
   /// Total credits; 0 = DDIO capacity / buffer size (Eq. 1; 6 MB / 2 KB = 3072).
-  /// For CEIO-W this is the upper bound of the adaptive footprint budget.
+  /// For RaCIO this is the upper bound of the adaptive footprint budget.
   std::int64_t total_credits = 0;
   bool literal_split = false;  ///< Algorithm 1 line 12 applied literally (ablation)
   /// Check credits per packet in the match-action stage (idealised) instead of
@@ -65,23 +65,23 @@ struct CeioConfig {
   /// Minimum gap between NIC-generated notifications per flow (DCQCN CNP timer).
   Tick cnp_interval = 50 * kMicrosecond;
 
-  // ---- CEIO-W (docs/ceio-w.md Sec. 4) ----
-  double w_k = 10.0;                    ///< target = k x recent packets per driver batch
+  // ---- RaCIO (docs/racio.md Sec. 4) ----
+  double racio_k = 10.0;                ///< target = k x recent packets per driver batch
   /// ...and at least this long of the queue's measured arrival rate, so a core that
   /// handles one packet per loop still has headroom for a short stall.
-  Tick w_headroom = 5 * kMicrosecond;
-  std::int64_t w_min_target = 16;       ///< buffers per flow, at least
-  std::int64_t w_bulk_credits = 64;     ///< cap for RDMA (CPU-bypass) flows
-  double w_budget_fraction = 0.5;       ///< initial budget as a fraction of Eq. (1)
-  bool w_adaptive_alloc = true;         ///< adaptive allocation (else an equal split of the budget)
-  bool w_adaptive_budget = true;        ///< adaptive budget (else the budget stays at its initial value)
-  Tick w_alloc_period = 20 * kMicrosecond;
-  Tick w_budget_period = 100 * kMicrosecond;
-  double w_miss_target = 0.05;          ///< host LLC load miss rate that shrinks the budget
+  Tick racio_headroom = 5 * kMicrosecond;
+  std::int64_t racio_min_target = 16;   ///< buffers per flow, at least
+  std::int64_t racio_bulk_credits = 64; ///< cap for RDMA (CPU-bypass) flows
+  double racio_budget_fraction = 0.5;   ///< initial budget as a fraction of Eq. (1)
+  bool racio_adaptive_alloc = true;     ///< adaptive allocation (else an equal split of the budget)
+  bool racio_adaptive_budget = true;    ///< adaptive budget (else the budget stays at its initial value)
+  Tick racio_alloc_period = 20 * kMicrosecond;
+  Tick racio_budget_period = 100 * kMicrosecond;
+  double racio_miss_target = 0.05;      ///< host LLC load miss rate that shrinks the budget
   /// A slow flow tries to return once its backlog is at most this many packets, or fits
   /// in its ring target if that is larger. The NIC holds new arrivals on-chip while it
   /// pushes the backlog, so this also bounds the hold.
-  std::int64_t w_return_backlog = 128;
+  std::int64_t racio_return_backlog = 128;
 };
 
 struct CeioFlowInfo {
@@ -106,11 +106,11 @@ struct CeioStats {
   std::uint64_t reactivations = 0;
   double nic_mem_max_bytes = 0;
   std::int64_t min_credit_balance = 0;  ///< most negative balance seen (detection lag)
-  // CEIO-W
-  std::int64_t w_budget = 0;            ///< footprint budget at the end of the run (buffers)
-  std::int64_t w_budget_min = 0;        ///< smallest budget reached
-  std::uint64_t w_budget_cuts = 0;
-  std::int64_t w_max_in_use = 0;        ///< largest total footprint (posted + unprocessed)
+  // RaCIO
+  std::int64_t racio_budget = 0;        ///< footprint budget at the end of the run (buffers)
+  std::int64_t racio_budget_min = 0;    ///< smallest budget reached
+  std::uint64_t racio_budget_cuts = 0;
+  std::int64_t racio_max_in_use = 0;    ///< largest total footprint (posted + unprocessed)
   std::uint64_t max_held = 0;           ///< most packets held on-chip by one fast-path return
 };
 
@@ -143,15 +143,15 @@ class CeioController final : public host::RxExtension {
   const CreditManager& credits() const { return cm_; }
   std::uint64_t slow_packets(net::FlowId f) const;
 
-  // CEIO-W host-side credit interface (used by CeioWRefill). Credits are per
+  // RaCIO host-side credit interface (used by RacioRefill). Credits are per
   /// receive queue: its ring is the credit pool, shared by the flows it serves.
   /// Buffers queue `q` may still post (target - posted - unprocessed).
   std::int64_t allowance(nic::QueueId q) const;
   void on_posted(nic::QueueId q, std::uint32_t n);
-  /// Whether CEIO-W manages queue `q`'s ring (it serves CPU-involved flows).
+  /// Whether RaCIO manages queue `q`'s ring (it serves CPU-involved flows).
   bool manages_queue(nic::QueueId q) const { return qcred_.count(q) != 0; }
   std::int64_t target(nic::QueueId q) const;
-  bool warm_variant() const { return cfg_.variant == CeioConfig::Variant::kCeioW; }
+  bool is_racio() const { return cfg_.variant == CeioConfig::Variant::kRacio; }
   std::uint64_t nic_mem_used() const { return nic_mem_used_; }
   const CeioConfig& config() const { return cfg_; }
 
@@ -173,16 +173,16 @@ class CeioController final : public host::RxExtension {
     // Re-enabling the fast path ([CEIO] Sec. 4.1): pause it, let NIC cores push the
     // NIC-memory backlog to the fast ring, then release the packets held meanwhile.
     bool paused = false;
-    bool returning = false;            // CEIO-W: marked to return; host fetches for it stop
+    bool returning = false;            // RaCIO: marked to return; host fetches for it stop
     std::uint32_t upgrading = 0;       // backlog packets not yet handed to the DMA engine
     std::deque<net::Packet> held;      // on-chip, arrived while paused
     Tick last_cnp = 0;
     bool sent_cnp = false;
-    // CEIO-W, RDMA flows only (descriptor flows share their queue's credits)
+    // RaCIO, RDMA flows only (descriptor flows share their queue's credits)
     std::int64_t target = 0;       // credit cap (buffers)
     std::int64_t in_use = 0;       // fast-path packets not yet processed
   };
-  /// CEIO-W credits of one descriptor receive queue (ring-as-credit, adaptive allocation).
+  /// RaCIO credits of one descriptor receive queue (ring-as-credit, adaptive allocation).
   struct QueueCredits {
     std::int64_t target = 0;       // posted + unprocessed buffers allowed
     std::int64_t in_use = 0;       // posted + unprocessed buffers now
@@ -211,9 +211,9 @@ class CeioController final : public host::RxExtension {
   bool active(net::FlowId id) const;
   std::int64_t upgrade_room(const Flow& f) const;
   bool can_upgrade(const Flow& f) const;
-  void w_recompute_targets();
-  void w_alloc_loop();
-  void w_budget_loop();
+  void racio_recompute_targets();
+  void racio_alloc_loop();
+  void racio_budget_loop();
 
   Simulator& sim_;
   nic::Nic& nic_;
@@ -228,7 +228,7 @@ class CeioController final : public host::RxExtension {
   std::uint64_t nic_mem_used_ = 0;
   Tick nic_mem_free_ = 0;
   std::vector<Tick> nic_core_free_;
-  // CEIO-W
+  // RaCIO
   std::int64_t budget_ = 0;
   std::int64_t budget_max_ = 0;
   std::vector<host::CpuCore*> cpu_cores_;
@@ -240,11 +240,11 @@ class CeioController final : public host::RxExtension {
   std::function<void(net::FlowId)> on_congestion_;
 };
 
-/// CEIO-W ring-as-credit, driver side: posts only as many buffers as the queue's credits allow,
+/// RaCIO ring-as-credit, driver side: posts only as many buffers as the queue's credits allow,
 /// so posted + unprocessed buffers never exceed its target.
-class CeioWRefill final : public host::RefillPolicy {
+class RacioRefill final : public host::RefillPolicy {
  public:
-  CeioWRefill(CeioController& c, nic::QueueId q) : c_(c), f_(q) {}
+  RacioRefill(CeioController& c, nic::QueueId q) : c_(c), f_(q) {}
   std::uint32_t to_post(const host::RefillContext& ctx) override {
     const std::int64_t a = c_.allowance(f_);
     const std::int64_t room = static_cast<std::int64_t>(ctx.ring_capacity) - ctx.ring_available;

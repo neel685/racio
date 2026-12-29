@@ -43,9 +43,9 @@ cores' polling loop.
 | Topic | Question | What has to be measured |
 |---|---|---|
 | Cache footprint | How much write-allocate and writeback traffic does CEIO leave behind when it keeps the number of packets in the cache bounded, but its buffers are spread over more cache than DDIO has? | PCIe write hit rate, DRAM write bytes, dead writebacks |
-| Throughput | Do warm-buffer credits (CEIO-W) improve throughput and DRAM bandwidth, especially when another program is using the cache? | Throughput, CPU cache misses, DRAM bandwidth |
+| Throughput | Do warm-buffer credits (RaCIO) improve throughput and DRAM bandwidth, especially when another program is using the cache? | Throughput, CPU cache misses, DRAM bandwidth |
 | Flow churn | Does keeping credits per receive queue avoid CEIO's fall to the slow path when more than about a thousand flows come and go quickly? | Fast/slow split, throughput against flow count |
-| Loss and ordering | Does CEIO-W keep CEIO's tolerance of bursts: no drops and no extra congestion signals? | Drops, ECN marks, tail latency |
+| Loss and ordering | Does RaCIO keep CEIO's tolerance of bursts: no drops and no extra congestion signals? | Drops, ECN marks, tail latency |
 
 ## 3. Parameters
 
@@ -244,7 +244,7 @@ overloaded KV core with a 4096-entry ring:
 | 128 (almost everything pulled from the slow path) | 1.00 | 23.9 Gbps |
 
 The credits count buffers, not how much cache those buffers take up. This is
-the main motivation for CEIO-W.
+the main motivation for RaCIO.
 
 **CEIO is sensitive to the size of the buffer pool.** CEIO limits how many
 packets sit in the cache, but its rings and drain buffers still cycle through
