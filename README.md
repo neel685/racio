@@ -134,7 +134,7 @@ You need CMake 3.24 or newer, Ninja, and a C++20 compiler (Clang 16+ or GCC
 GoogleTest is downloaded during the build.
 
 ```bash
-git clone https://github.com/neel685/ceio-w.git && cd ceio-w
+git clone https://github.com/neel685/racio.git && cd racio
 cmake --preset release && cmake --build --preset release
 ctest --preset release
 ```
